@@ -4,3 +4,4 @@ transformers>=4.51
 tokenizers>=0.15
 datasets>=2.18
 pandas
+huggingface_hub>=0.30

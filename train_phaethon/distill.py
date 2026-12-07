@@ -17,6 +17,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
+from common.status import PHAETHON_STAGES, Status  # noqa: E402
 
 repo('phaethon')
 from phaethon.agent import SYSTEM  # noqa: E402
@@ -46,6 +47,8 @@ def main(argv=None):
     tools = [LOOK, CALC]
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     kept, t0 = 0, time.time()
+    status = Status('phaethon', PHAETHON_STAGES)
+    status.stage('everyday answers', total=args.count, unit='answers')
     with open(args.out, 'w', encoding='utf-8') as f:
         for at in range(0, len(rows), args.batch):
             if kept >= args.count:
@@ -70,7 +73,9 @@ def main(argv=None):
                 f.write(json.dumps({'kind': 'general', 'think': False, 'tools': tools, 'messages': c}, ensure_ascii=False) + '\n')
                 kept += 1
             print('%d answers (%.0f min)' % (kept, (time.time() - t0) / 60), flush=True)
+            status.update(step=min(kept, args.count), note='Qwen3 answering everyday questions itself')
     print('wrote %s' % args.out)
+    status.stage_done()
 
 
 if __name__ == '__main__':

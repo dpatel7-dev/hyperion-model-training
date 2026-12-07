@@ -16,6 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
+from common.status import PHAETHON_STAGES, Status  # noqa: E402
 
 repo('kepler')
 repo('orion')
@@ -197,6 +198,8 @@ def main(argv=None):
             ('home', args.home), ('missing', args.missing)]
     path = os.path.join(args.out, 'tools.jsonl')
     k = 0
+    status = Status('phaethon', PHAETHON_STAGES)
+    status.stage('practice data', total=sum(c for _, c in plan), unit='conversations')
     with open(path, 'w', encoding='utf-8') as f:
         for kind, count in plan:
             for _ in range(count):
@@ -212,6 +215,7 @@ def main(argv=None):
                 else:
                     msgs = missing_chat(r, tools, think, k, args.out)
                 k += 1
+                status.update(step=k, note='%s questions, with real tool answers' % kind)
                 s = specs(r, bool(tools.orion))
                 for need in ({'deliveries': DELIVERIES, 'home': HOME}.get(kind),):
                     if need and need not in s:
@@ -220,6 +224,8 @@ def main(argv=None):
                                     'messages': [{'role': 'system', 'content': SYSTEM}] + msgs}, ensure_ascii=False) + '\n')
             print('%-10s %5d' % (kind, count), flush=True)
     print('wrote %s (%d conversations)' % (path, k))
+    status.update(step=k, note='%d conversations' % k)
+    status.stage_done()
 
 
 if __name__ == '__main__':

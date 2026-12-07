@@ -21,6 +21,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
+from common.status import KEPLER_STAGES, Status  # noqa: E402
 
 KEPLER = repo('kepler')
 from kepler import calc, jobs, tasks  # noqa: E402
@@ -114,6 +115,10 @@ def main(argv=None):
         print('carrying on from step %d' % start)
     n = sum(p.numel() for p in model.parameters())
     print('Kepler: %s weights, %s, on %s' % ('{:,}'.format(n), json.dumps(cfg), dev), flush=True)
+    status = Status('kepler', KEPLER_STAGES, fresh=start == 0)
+    status.update(about='%s weights · %s' % ('{:,}'.format(n), torch.cuda.get_device_name(0) if dev == 'cuda' else 'CPU'))
+    status.stage('learning', total=args.steps, unit='steps')
+    status.update(step=start, step0=start, force=True)
 
     def lr_at(step):
         if step < args.warmup:
@@ -136,19 +141,28 @@ def main(argv=None):
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()
         losses.append(float(loss))
+        status.update(step=step + 1, loss=float(np.mean(losses[-50:])))
         if (step + 1) % args.every == 0 or step + 1 == args.steps:
             model.eval()
             acc, seen = exactly_right(model, cfg['ctx'], 10 ** 6 + step)
             model.train()
             print('step %6d  loss %.3f  exactly right %3d%%  (%.0f min)  e.g. %s -> %s' % (
                 step + 1, float(np.mean(losses)), round(100 * acc), (time.time() - t0) / 60, seen[0][0][-60:], seen[0][2][:80]), flush=True)
+            status.point('loss', float(np.mean(losses)))
+            status.metric('exactly right', acc, '%d%%' % round(100 * acc))
+            status.update(note='e.g. %s -> %s' % (seen[0][0][-50:].replace('\n', ' '), seen[0][2][:60]), force=True)
             losses = []
             torch.save({'model': model.state_dict(), 'opt': opt.state_dict(), 'step': step + 1, 'best': max(best, acc), 'cfg': cfg}, last)
             if acc > best:
                 best = acc
                 model.export(os.path.join(args.out, 'kepler.hyp.npz'), {'step': step + 1, 'right': acc, 'trained': 'GPU, int8-aware'})
                 print('         saved %s (%d%% right)' % (os.path.join(args.out, 'kepler.hyp.npz'), round(100 * acc)), flush=True)
+    status.done('the best: %d%% exactly right' % round(100 * max(best, 0)))
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception as e:                       # tell the studio, then show the error as usual
+        Status('kepler').failed('%s: %s' % (type(e).__name__, e))
+        raise
