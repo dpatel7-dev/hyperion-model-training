@@ -1,0 +1,34 @@
+"""Orion's two steps, one after the other, carrying on from where it got to. Both use the CPU's cores (not the
+GPU), so they can run while Kepler and Phaethon use the GPU:
+
+    routes    deliveries, vans that fill up, visit them all, warehouse picking (about 30-60 minutes)
+    crews     a crew's day of jobs: who does what, and when (about 10-20 minutes)
+
+    python3 train_orion/all.py              # everything (or the rest of it, after a stop)
+    python3 train_orion/all.py --fresh      # forget what's done and start again
+
+The studio (studio.py) starts this for you. It leaves a few cores free for Kepler's and Phaethon's helpers.
+"""
+import argparse
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from common import steps  # noqa: E402
+from common.status import ORION_STAGES  # noqa: E402
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--out', default='out/orion')
+    ap.add_argument('--workers', type=int, default=max(1, (os.cpu_count() or 1) - 6),
+                    help='CPU cores to use (default: all but 6)')
+    ap.add_argument('--fresh', action='store_true')
+    a = ap.parse_args(argv)
+    w = ['--workers', str(a.workers), '--out', a.out, '--resume']
+    return steps.run('orion', ORION_STAGES, [('routes', ['train_orion/train_es.py', '--then'] + w),
+                                             ('crews', ['train_orion/train_es.py', '--kind', 'crew'] + w)], a.out, a.fresh)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

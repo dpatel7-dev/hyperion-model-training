@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Hyperion's training studio: start, watch and save Kepler and Phaethon, all on one screen.
+"""Hyperion's training studio: start, watch and save Kepler, Phaethon and Orion, all on one screen.
 
     python3 studio.py                  # open it
     python3 studio.py --price 2.19     # what the pod costs an hour, so it can show what you've spent so far
 
-Keys:  ← →  choose    s  start (or carry on)    a  start both    x  stop    l  its log
+Keys:  ← →  choose    s  start (or carry on)    a  start all    x  stop    l  its log
        u  save the finished models to Hugging Face (private)    q  close the studio (training keeps going)
 
 Training runs on its own, in the background: close the studio (or the browser) and it carries on; open the
@@ -18,6 +18,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import textwrap
 import threading
 import time
 
@@ -29,14 +30,21 @@ from common import status as S  # noqa: E402
 PAPER, CARD, INK, DIM, FAINT, TRACK = '#14151c', '#1d1f2a', '#ececf3', '#9497ab', '#5d6075', '#2c2f3d'
 COPPER, AMBER, MINT, SKY, RED, GREEN = '#f08a3c', '#f2c14e', '#3fc9a0', '#4ab6f0', '#ff6b6b', '#4fd18b'
 JOBS = {
-    'kepler': {'name': 'Kepler', 'color': '#8c8cff', 'for': 'numbers you can trust', 'log': 'logs/kepler.log',
-               'files': [('out/kepler/kepler.hyp.npz', 'kepler/kepler.hyp.npz')]},
+    'kepler': {'name': 'Kepler', 'color': '#8c8cff', 'for': 'numbers you can trust, and a quant', 'log': 'logs/kepler.log',
+               'files': [('out/kepler/kepler.hyp.npz', 'kepler/kepler.hyp.npz'),
+                         ('out/kepler/trader-base.npz', 'kepler/trader-base.npz'),
+                         ('out/kepler/trader-base-short.npz', 'kepler/trader-base-short.npz')]},
     'phaethon': {'name': 'Phaethon', 'color': '#f2709a', 'for': 'the one you talk to', 'log': 'logs/phaethon.log',
                  'files': [('out/phaethon/phaethon.hyp.npz', 'phaethon/phaethon.hyp.npz'), ('out/phaethon/tokenizer.json', 'phaethon/tokenizer.json'),
                            ('out/phaethon/verifier.npz', 'phaethon/verifier.npz'), ('out/phaethon/report.json', 'phaethon/report.json'),
                            ('out/phaethon/lora.pt', 'phaethon/lora.pt')]},
+    'orion': {'name': 'Orion', 'color': '#5fd3c6', 'for': 'plans: deliveries, and crews\' jobs', 'log': 'logs/orion.log',
+              'files': [('out/orion/orion.npz', 'orion/orion.npz'), ('out/orion/crew.npz', 'orion/crew.npz')]},
 }
-ORDER = ['kepler', 'phaethon']
+ORDER = ['kepler', 'phaethon', 'orion']
+HINT = {'kepler': 'About 2-3 hours on this GPU, then a couple of minutes for its trading base.',
+        'phaethon': 'About 4-5 hours, in five steps.',
+        'orion': 'About an hour, on the CPU\'s cores: it can run alongside the other two.'}
 
 
 def _rgb(h):
@@ -67,10 +75,11 @@ class Canvas:
     def __init__(self, w, h):
         self.w, self.h = w, h
         self.limit = None                        # while drawing inside a card: nothing past its right edge
+        self.bottom = None                       # ... or below its bottom
         self.cells = [[(' ', INK, PAPER, False) for _ in range(w)] for _ in range(h)]
 
     def put(self, x, y, text, fg=INK, bg=None, bold=False):
-        if not 0 <= y < self.h:
+        if not 0 <= y < self.h or (self.bottom is not None and y >= self.bottom):
             return x
         for ch in text:
             if self.limit is not None and x >= self.limit:
@@ -240,15 +249,15 @@ def draw_card(c, x, y, w, h, job, state, st, selected):
     J = JOBS[job]
     color = J['color']
     text, fg = PILL[state]
-    if state == 'running' and st.get('stage') and job == 'phaethon':
+    if state == 'running' and st.get('stage') and len(st.get('stages') or []) > 1:
         text = '● %s' % st['stage']
     c.box(x, y, w, h, color if selected else FAINT, title=('▸ ' if selected else '') + J['name'], right=(text, fg))
     ix, iw = x + 2, w - 4
-    c.limit = ix + iw
+    c.limit, c.bottom = ix + iw, y + h - 1
     try:
         _card_body(c, ix, iw, y, h, job, state, st, color)
     finally:
-        c.limit = None
+        c.limit = c.bottom = None
 
 
 def _card_body(c, ix, iw, y, h, job, state, st, color):
@@ -258,7 +267,7 @@ def _card_body(c, ix, iw, y, h, job, state, st, color):
     c.put(ix, yy, about[:iw], DIM)
     yy += 1
     stages = st.get('stages') or []
-    if len(stages) > 1:                                    # Phaethon's five steps, as a row of dots
+    if len(stages) > 1:                                    # a job's steps, as a row of dots
         done_set = set(st.get('done_stages') or [])
         full = sum(len(n) + 4 for n in stages) <= iw
         xx = ix
@@ -274,8 +283,8 @@ def _card_body(c, ix, iw, y, h, job, state, st, color):
         c.put(ix, yy + 1, 'Press ', DIM)
         c.put(ix + 6, yy + 1, ' s ', PAPER, color, True)
         c.put(ix + 10, yy + 1, 'to start %s.' % J['name'], DIM)
-        hint = {'kepler': 'About 2-3 hours on this GPU.', 'phaethon': 'About 4-5 hours, in five steps.'}[job]
-        c.put(ix, yy + 3, hint[:iw], FAINT)
+        for k, line in enumerate(textwrap.wrap(HINT[job], max(10, iw))[:3]):
+            c.put(ix, yy + 3 + k, line, FAINT)
         return
     total, step = st.get('total'), st.get('step') or 0
     frac = (step / total) if total else (1.0 if state == 'done' else 0.0)
@@ -301,7 +310,7 @@ def _card_body(c, ix, iw, y, h, job, state, st, color):
         yy += 1
     if state == 'running':
         left = eta(st)
-        line = 'about %s left in this step' % nice_time(left) if job == 'phaethon' else 'about %s left' % nice_time(left)
+        line = 'about %s left in this step' % nice_time(left) if len(stages) > 1 else 'about %s left' % nice_time(left)
         c.put(ix, yy, line if left else 'working it out…', AMBER)
     elif state == 'stopped':
         c.put(ix, yy, '■ stopped · press s to carry on', AMBER)
@@ -324,7 +333,7 @@ def draw_main(c, ui):
     c.put(2, 2, '▝▀▘', AMBER)
     xx = c.put(6, 1, 'hyperion', COPPER, bold=True)
     c.put(xx + 1, 1, '· model training studio', INK)
-    c.put(6, 2, 'Kepler and Phaethon, trained the way the chip computes (int8)', DIM)
+    c.put(6, 2, 'Kepler, Phaethon and Orion, trained the way the chip computes (int8)', DIM)
     g = ui.gpu.info
     starts = [st.get('started') for st in (S.read(j) for j in ORDER) if st and st.get('started')]
     right = []
@@ -341,19 +350,17 @@ def draw_main(c, ui):
         if k:
             x = c.put(x, 1, ' · ', FAINT)
         x = c.put(x, 1, text, col, bold=col == AMBER)
-    # the two cards
+    # the cards: side by side if there's room, else in rows
     top = 4
     states = {j: job_state(j) for j in ORDER}
-    ch = 11
-    if w >= 96:
-        cw = (w - 6) // 2
-        for k, j in enumerate(ORDER):
-            draw_card(c, 2 + k * (cw + 2), top, cw, ch, j, *states[j], ui.sel == k)
-        y = top + ch + 1
-    else:
-        for k, j in enumerate(ORDER):
-            draw_card(c, 2, top + k * (ch + 1), w - 4, ch, j, *states[j], ui.sel == k)
-        y = top + 2 * (ch + 1)
+    cols = len(ORDER) if w >= 40 * len(ORDER) else 2 if w >= 96 else 1
+    rows = -(-len(ORDER) // cols)
+    ch = 11 if h >= top + rows * 12 + 8 else max(6, (h - 10) // rows - 1)
+    cw = (w - 4 - 2 * (cols - 1)) // cols
+    for k, j in enumerate(ORDER):
+        r, col = divmod(k, cols)
+        draw_card(c, 2 + col * (cw + 2), top + r * (ch + 1), cw, ch, j, *states[j], ui.sel == k)
+    y = top + rows * (ch + 1)
     # the machine
     c.box(2, y, w - 4, 4, MINT, title='This pod')
     yy, x = y + 1, 4
@@ -423,7 +430,7 @@ def draw_keys(c, ui):
         return
     if ui.msg and time.time() - ui.msg[2] < 8:
         c.put(2, y - 1, ui.msg[0][:c.w - 4], ui.msg[1], bold=True)
-    keys = [('←→', 'choose'), ('s', 'start'), ('a', 'start both'), ('x', 'stop'), ('l', 'log'), ('u', 'save to Hugging Face'), ('q', 'close')]
+    keys = [('←→', 'choose'), ('s', 'start'), ('a', 'start all'), ('x', 'stop'), ('l', 'log'), ('u', 'save to Hugging Face'), ('q', 'close')]
     x = 2
     for k, what in keys:
         if x + len(k) + len(what) + 4 > c.w:
@@ -456,11 +463,14 @@ def start(job, base=None):
     if state in ('running', 'starting'):
         return '%s is already going.' % JOBS[job]['name']
     if job == 'kepler':
-        cmd = [sys.executable, '-u', 'train_kepler/train_torch.py', '--workers', '4']
-        if os.path.exists(os.path.join(HERE, 'out/kepler/last.pt')):
-            cmd.append('--resume')
+        cmd = [sys.executable, '-u', 'train_kepler/all.py']
+        again = os.path.exists(os.path.join(HERE, 'out/kepler/last.pt'))
+    elif job == 'orion':
+        cmd = [sys.executable, '-u', 'train_orion/all.py']
+        again = os.path.exists(os.path.join(HERE, 'out/orion/orion.npz'))
     else:
         cmd = [sys.executable, '-u', 'train_phaethon/all.py'] + (['--base', base] if base else [])
+        again = os.path.exists(os.path.join(HERE, 'out/phaethon/lora.pt'))
     os.makedirs(os.path.join(HERE, 'logs'), exist_ok=True)
     os.makedirs(os.path.join(HERE, S.ROOT), exist_ok=True)
     log = open(os.path.join(HERE, JOBS[job]['log']), 'a')
@@ -469,7 +479,7 @@ def start(job, base=None):
     p = subprocess.Popen(cmd, cwd=HERE, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     with open(os.path.join(HERE, S.ROOT, job + '.pid'), 'w') as f:
         f.write(str(p.pid))
-    return '%s started%s.' % (JOBS[job]['name'], ' (carrying on)' if '--resume' in cmd else '')
+    return '%s started%s.' % (JOBS[job]['name'], ' (carrying on)' if again else '')
 
 
 def stop(job):
@@ -521,8 +531,12 @@ class UI:
         job = ORDER[self.sel]
         if k in ('q', '\x03'):
             return 'quit'
-        if k in ('\x1b[C', '\x1b[D', '\t', '1', '2'):
-            self.sel = {'1': 0, '2': 1}.get(k, 1 - self.sel)
+        if k in ('1', '2', '3'):
+            self.sel = min(int(k), len(ORDER)) - 1
+        elif k in ('\x1b[C', '\t'):
+            self.sel = (self.sel + 1) % len(ORDER)
+        elif k == '\x1b[D':
+            self.sel = (self.sel - 1) % len(ORDER)
         elif k in ('s', '\r', '\n'):
             self.say(start(job, self.base), GREEN)
         elif k == 'a':
