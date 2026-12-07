@@ -1,0 +1,125 @@
+"""Phaethon Code's brain, from the studio. Phaethon Code isn't trained: its brain (Qwen3.8-27B, about 58 GB) is
+downloaded ready-made and run with vLLM. That needs the whole GPU, so this waits until Kepler and Phaethon have
+finished training, then starts it with Phaethon Code's own serve.sh, and says when it's ready.
+
+    python3 tools/code_brain.py            # (the studio runs this when you start Phaethon Code)
+    python3 tools/code_brain.py --stop     # stop the brain
+
+Once it's ready: cd ../Phaetheon-Code && python3 coder.py --check
+"""
+import argparse
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from common import status as S  # noqa: E402
+from common.paths import repo  # noqa: E402
+
+GPU_JOBS = ('kepler', 'phaethon')
+WAIT = 20
+
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def training():
+    """The GPU jobs still training, by name."""
+    out = []
+    for job in GPU_JOBS:
+        st = S.read(job, S.ROOT)
+        if st and st.get('state') == 'running' and alive(st.get('pid')):
+            out.append(job)
+            continue
+        pidfile = os.path.join(S.ROOT, job + '.pid')
+        try:
+            with open(pidfile) as f:
+                pid = int(f.read().strip())
+        except (OSError, ValueError):
+            continue
+        if alive(pid) and not (st and st.get('state') in ('done', 'failed')):
+            out.append(job)
+    return out
+
+
+def gpu_used_gb():
+    try:
+        out = subprocess.run(['nvidia-smi', '--query-gpu=memory.used', '--format=csv,noheader,nounits'],
+                             capture_output=True, text=True, timeout=20).stdout
+        return sum(float(x) for x in out.split()) / 1024
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0.0
+
+
+def brain_alive(where):
+    try:
+        with open(os.path.join(where, 'logs', 'brain.pid')) as f:
+            return alive(int(f.read().strip()))
+    except (OSError, ValueError):
+        return False
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--stop', action='store_true')
+    a = ap.parse_args(argv)
+    where = repo('code')
+    if a.stop:
+        return subprocess.call(['bash', 'serve.sh', 'stop'], cwd=where)
+    status = S.Status('code', S.CODE_STAGES, fresh=True)
+    status.update(about='Qwen3.8-27B with vLLM · not trained, downloaded', force=True)
+    if brain_alive(where):
+        status.stage('ready')
+        status.done('the brain is ready: cd %s && python3 coder.py --check' % where)
+        print('The brain is already running.', flush=True)
+        return 0
+    status.stage('waiting for the GPU')
+    said = None
+    while True:
+        busy = training()
+        used = gpu_used_gb()
+        if not busy and used < 4:
+            break
+        why = ('waiting for %s to finish training' % ' and '.join(j.capitalize() for j in busy) if busy
+               else 'waiting for the GPU to empty (%.0f GB in use)' % used)
+        if why != said:
+            print(why, flush=True)
+            said = why
+        status.update(note=why, force=True)
+        time.sleep(WAIT)
+    status.stage('starting')
+    status.update(note='installing vLLM and downloading the model the first time (10-30 minutes)', force=True)
+    print('== the GPU is free: starting the brain (bash serve.sh in %s)' % where, flush=True)
+    p = subprocess.Popen(['bash', 'serve.sh'], cwd=where, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         bufsize=1)
+    last = ''
+    for chunk in p.stdout:
+        for line in chunk.replace('\r', '\n').split('\n'):
+            line = line.strip()
+            if line:
+                print(line, flush=True)
+                last = line
+                status.update(note=line[:200])
+    if p.wait() != 0:
+        status.failed(last or 'serve.sh stopped')
+        return p.returncode
+    status.stage('ready')
+    status.done('the brain is ready: cd %s && python3 coder.py --check' % where)
+    print('== ready: cd %s && python3 coder.py --check' % where, flush=True)
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except Exception as e:
+        S.Status('code', S.CODE_STAGES).failed('%s: %s' % (type(e).__name__, e))
+        raise

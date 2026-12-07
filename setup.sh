@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Get everything ready on a fresh machine (a RunPod pod, a mini PC): the four model repos next to this one, and
+# Get everything ready on a fresh machine (a RunPod pod, a mini PC): the model repos next to this one, and
 # the Python packages. Run it from this folder:  bash setup.sh
 set -e
 cd "$(dirname "$0")"
-for repo in Kepler Hermes Orion Phaethon; do
+for repo in Kepler Hermes Orion Phaethon Phaetheon-Code; do
   if [ -d "../$repo" ]; then
     echo "== $repo is there: updating it"
     git -C "../$repo" pull --ff-only || true
