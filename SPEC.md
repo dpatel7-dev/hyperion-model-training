@@ -20,6 +20,18 @@ rounding as `hyperion_engine.quantize` (the tests check it number for number).
 | Out | `out/kepler/kepler.hyp.npz`: `qkv`, `o`, `up`, `down`, `head` as int8 + `.s` (float32 per column); `tok`, `pos`, norms float32; `__cfg__`, `__extra__` |
 | GPU | RTX 4090 (24 GB), TF32 |
 
+### Kepler's trading base (`train_kepler/trading_base.py`, after the learning, on the CPU)
+
+The same learning as Kepler's own `trade.py base` (see Kepler's SPEC: the network, the made-up markets, the
+score), run twice: `trader-base.npz` (out, half, all in) and `trader-base-short.npz` (also half and all short).
+
+| | |
+|---|---|
+| Markets | 240 made-up ones to learn from, 500 traded days each (+200 warm-up); 48 others to check on |
+| Each generation | 24 markets; 12 pairs; σ 0.04; Adam 0.01; held as softmax(scores / 0.5) while learning |
+| Generations | 300 each; checked every 10, the best saved (+ `-last.npz` to carry on) |
+| Measured | 44-45 s each on one CPU. On the 48 check markets: holding only +12.0% a year, worst drop 14%; able to short +12.7%, worst drop 18%; buying and holding +8.3%, 26% |
+
 ## Phaethon (`train_phaethon/`)
 
 | Step | Settings |
@@ -39,9 +51,13 @@ rounding as `hyperion_engine.quantize` (the tests check it number for number).
 The same learning as their own `train.py` (Hermes: copy the rule, then evolution strategies; Orion: evolution
 strategies), with the crowd's evaluations spread over a process pool.
 
-| | Hermes (each skill) | Orion |
-|---|---|---|
-| Generations | 600 | 600 |
-| Crowd | 16 pairs, 24 worlds each | 24 pairs, 48 maps each |
-| Nudge, step | σ 0.05, Adam 0.03 | σ 0.05, Adam 0.02 |
-| Out | `out/hermes/hermes-SKILL.npz` (+ `.es.npz`) | `out/orion/orion.npz` (+ `.es.npz`) |
+| | Hermes (each skill) | Orion: routes | Orion: crews (`--kind crew`) |
+|---|---|---|---|
+| Generations | 600 | 600 | 300 |
+| Crowd | 16 pairs, 24 worlds each | 24 pairs, 48 maps each | 24 pairs, 48 made-up days each |
+| Nudge, step | σ 0.05, Adam 0.03 | σ 0.05, Adam 0.02 | σ 0.03, Adam 0.004 |
+| Checked | | every 25 generations, 128 maps | every 10 generations, 64 days, against the plain rule |
+| Out | `out/hermes/hermes-SKILL.npz` (+ `.es.npz`) | `out/orion/orion.npz` (+ `.es.npz`) | `out/orion/crew.npz` (+ `.es.npz`) |
+
+In the studio, Orion's `all.py` runs routes and then crews, on all the pod's cores but 6 (left for Kepler's and
+Phaethon's helper processes).

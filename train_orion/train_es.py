@@ -1,11 +1,13 @@
-"""Train Orion's dispatcher on a computer with many cores: the same learning as Orion's own train.py (evolution
+"""Train Orion's dispatchers on a computer with many cores: the same learning as Orion's own train.py (evolution
 strategies, Hyperion's exact int8 maths), with the crowd of dispatchers spread over every core, and more of it.
 
-    python3 train_orion/train_es.py                       # a mix of every kind of job, 20 stops a map
+    python3 train_orion/train_es.py                       # routes: a mix of every kind of job, 20 stops a map
     python3 train_orion/train_es.py --stops 30 --generations 1000
+    python3 train_orion/train_es.py --kind crew           # a crew's day of jobs (plan.py jobs)
 
-It saves out/orion/orion.npz (and its .es.npz), which Orion's train.py --resume carries on from (on the Arty,
-and with --places, on your own town).
+It saves out/orion/orion.npz (routes) or out/orion/crew.npz (crews), each with its .es.npz. Copy them into
+Orion's runs/orion/: plan.py uses them, and train.py --resume carries on from them (on the Arty, and with
+--places, on your own town).
 """
 import argparse
 import multiprocessing as mp
@@ -17,6 +19,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
+from common.status import ORION_STAGES, Status  # noqa: E402
 
 repo('orion')
 import hyperion_engine  # noqa: E402
@@ -30,6 +33,19 @@ _W = {}
 def _init():
     _W['d'] = Dispatcher()
     _W['eng'] = hyperion_engine.Engine('numpy')
+
+
+def _init_crew():
+    from orion.crew import Crew
+    _W['c'] = Crew()
+    _W['eng'] = hyperion_engine.Engine('numpy')
+
+
+def _score_crew(job):
+    from orion.crew import made_up, plan, value
+    flat, seeds = job
+    days = [made_up(s) for s in seeds]
+    return float(np.mean([value(w, q) for w, q in zip(days, plan(days, _W['c'], _W['eng'], _W['c'].weights(flat)))]))
 
 
 def _score(job):
@@ -56,20 +72,36 @@ class ParallelES(ES):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--generations', type=int, default=600)
+    ap.add_argument('--generations', type=int, default=None, help='600 for routes, 300 for crews')
     ap.add_argument('--pairs', type=int, default=24)
-    ap.add_argument('--maps', type=int, default=48)
+    ap.add_argument('--maps', type=int, default=48, help='maps (or made-up days, for crews) each try is scored on')
     ap.add_argument('--stops', type=int, default=20)
-    ap.add_argument('--kind', default='all', choices=KINDS + ('all',))
-    ap.add_argument('--sigma', type=float, default=0.05)
-    ap.add_argument('--lr', type=float, default=0.02)
-    ap.add_argument('--every', type=int, default=25)
+    ap.add_argument('--kind', default='all', choices=KINDS + ('all', 'crew'))
+    ap.add_argument('--sigma', type=float, default=None, help='0.05 for routes, 0.03 for crews')
+    ap.add_argument('--lr', type=float, default=None, help='0.02 for routes, 0.004 for crews')
+    ap.add_argument('--every', type=int, default=None, help='check every this many generations (25; crews 10)')
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
     ap.add_argument('--out', default='out/orion')
     ap.add_argument('--resume', action='store_true')
+    ap.add_argument('--then', action='store_true', help=argparse.SUPPRESS)       # (more steps follow: all.py)
     ap.add_argument('--seed', type=int, default=0)
     args = ap.parse_args(argv)
+    crews = args.kind == 'crew'
+    args.generations = args.generations or (300 if crews else 600)
+    args.sigma = args.sigma if args.sigma is not None else 0.03 if crews else 0.05
+    args.lr = args.lr if args.lr is not None else 0.004 if crews else 0.02
+    args.every = args.every or (10 if crews else 25)
     os.makedirs(args.out, exist_ok=True)
+    status = Status('orion', ORION_STAGES)
+    status.stage('crews' if crews else 'routes', total=args.generations, unit='generations')
+    try:
+        (train_crews if crews else train_routes)(args, status)
+    except Exception as e:
+        status.failed('%s: %s' % (type(e).__name__, e))
+        raise
+
+
+def train_routes(args, status):
     out = os.path.join(args.out, 'orion.npz')
     d, start, best = Dispatcher(seed=args.seed), 0, -1.0
     if args.resume and os.path.exists(out):
@@ -80,20 +112,64 @@ def main(argv=None):
         es.load_state(np.load(out + '.es.npz'))
     eng = hyperion_engine.Engine('numpy')
     held = maps(128, args.stops, args.kind, seed=10 ** 6)
+    status.update(about='routes: %d stops a map (%s) · %d CPU cores' % (args.stops, args.kind, args.workers), step=start, step0=start, force=True)
     print('Orion: %d dispatchers a generation, %d maps of %d stops (%s), on %d cores' % (2 * args.pairs, args.maps, args.stops, args.kind, args.workers), flush=True)
     t0 = time.time()
     with mp.Pool(args.workers, initializer=_init) as pool:
         for g in range(start, args.generations):
             crowd = es.generation_on(pool, args.maps, args.stops, args.kind, args.seed * 100003 + g)
+            status.update(step=g + 1)
             if (g + 1) % args.every == 0 or g + 1 == args.generations:
                 held_gain = gain(held, drive(d, eng, held))
                 print('generation %5d  crowd %+5.1f%%  dispatcher %+5.1f%% shorter than nearest-stop  (%.0f min)'
                       % (g + 1, 100 * crowd, 100 * held_gain, (time.time() - t0) / 60), flush=True)
+                status.metric('shorter than nearest-stop', held_gain, '%+.1f%%' % (100 * held_gain))
                 if held_gain > best:
                     best = held_gain
                     d.save(out, {'generation': g + 1, 'best': best, 'backend': 'numpy (hyperion-model-training)', 'kind': args.kind, 'stops': args.stops})
                     np.savez(out + '.es.npz', **es.state())
     print('saved %s (%+.1f%% shorter than the nearest-stop rule)' % (out, 100 * best))
+    status.done('routes %+.1f%% shorter than nearest-stop' % (100 * best), last=not args.then)
+
+
+def train_crews(args, status):
+    try:
+        from orion.crew import Crew, Rule, made_up, plan, value
+    except ImportError:
+        raise SystemExit('This Orion has no crews yet. Merge Orion\'s pull request "Orion for any crew\'s day of jobs", '
+                         'then run bash setup.sh again (it updates Orion).')
+    out = os.path.join(args.out, 'crew.npz')
+    c, start, best = Crew(seed=args.seed), 0, -1.0
+    if args.resume and os.path.exists(out):
+        c, extra = Crew.load(out)
+        start, best = extra.get('generation', 0), extra.get('best', -1.0)
+    es = ES(c, args.pairs, args.sigma, args.lr, seed=args.seed + start)
+    if args.resume and os.path.exists(out + '.es.npz'):
+        es.load_state(np.load(out + '.es.npz'))
+    eng = hyperion_engine.Engine('numpy')
+    held = [made_up(10 ** 6 + i) for i in range(64)]
+    rule = float(np.mean([value(w, q) for w, q in zip(held, plan(held, Rule(), eng))]))
+    status.update(about='crews: made-up days of jobs · %d CPU cores' % args.workers, step=start, step0=start, force=True)
+    print('Orion for crews: %d dispatchers a generation, %d made-up days each, on %d cores; the plain rule scores %.3f'
+          % (2 * args.pairs, args.maps, args.workers, rule), flush=True)
+    t0 = time.time()
+    with mp.Pool(args.workers, initializer=_init_crew) as pool:
+        for g in range(start, args.generations):
+            seeds = [args.seed * 100003 + g * 1000 + i for i in range(args.maps)]
+            es.step(lambda tries: pool.map(_score_crew, [(th, seeds) for th in tries]))
+            status.update(step=g + 1)
+            if (g + 1) % args.every == 0 or g + 1 == args.generations:
+                mine = float(np.mean([value(w, q) for w, q in zip(held, plan(held, c, eng))]))
+                print('generation %5d  Orion %.3f, the plain rule %.3f (%+.1f%%)  (%.0f min)'
+                      % (g + 1, mine, rule, 100 * (mine / rule - 1), (time.time() - t0) / 60), flush=True)
+                status.metric('against the plain rule', mine / rule - 1, '%+.1f%%' % (100 * (mine / rule - 1)))
+                if mine > best:
+                    best = mine
+                    c.save(out, {'generation': g + 1, 'best': best, 'rule': rule, 'kind': 'crew',
+                                 'backend': 'numpy (hyperion-model-training)'})
+                    np.savez(out + '.es.npz', **es.state())
+    print('saved %s (%.3f; the plain rule %.3f)' % (out, best, rule))
+    status.done('crews %+.1f%% against the plain rule' % (100 * (best / rule - 1)))
 
 
 if __name__ == '__main__':
