@@ -21,6 +21,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
+from common.status import PHAETHON_STAGES, Status  # noqa: E402
 
 repo('phaethon')
 from phaethon.chat import training_pairs  # noqa: E402
@@ -111,6 +112,9 @@ def main(argv=None):
         opt.load_state_dict(state['opt'])
         start = state['step']
         print('carrying on from step %d of %d' % (start, steps))
+    status = Status('phaethon', PHAETHON_STAGES)
+    status.stage('learning', total=steps, unit='steps')
+    status.update(step=start, step0=start, note='LoRA rank %d on %s, int8-aware' % (args.rank, args.base), force=True)
     warm = max(1, int(0.03 * steps))
     pad = tok.pad_token_id if tok.pad_token_id is not None else tok.convert_tokens_to_ids('<|endoftext|>')
     head = q_cols(model.get_output_embeddings().weight.detach().float().t())    # frozen: rounded once
@@ -136,14 +140,17 @@ def main(argv=None):
         opt.step()
         opt.zero_grad(set_to_none=True)
         losses.append(total)
+        status.update(step=step + 1, loss=sum(losses) / len(losses))
         if (step + 1) % args.every == 0 or step + 1 == steps:
             left = (time.time() - t0) / (step + 1 - start) * (steps - step - 1) / 60
             print('step %5d of %d  loss %.3f  (%.0f min so far, about %.0f to go)' % (
                 step + 1, steps, sum(losses) / len(losses), (time.time() - t0) / 60, left), flush=True)
+            status.point('loss', sum(losses) / len(losses))
             losses = []
             os.makedirs(args.out, exist_ok=True)
             torch.save({'lora': lora_state(loras), 'opt': opt.state_dict(), 'step': step + 1, 'base': args.base}, path)
     print('saved %s' % path)
+    status.stage_done()
 
 
 if __name__ == '__main__':

@@ -22,11 +22,15 @@ its weights to int8 (a scale per column), so the weights you download are exactl
 
 ## Step by step: Kepler and Phaethon on RunPod
 
-1. **Make an account** at runpod.io and add some credit ($15 covers both models, with room to spare).
-2. **Start a pod.** Go to *Pods* → *Deploy*. Pick the GPU (an **RTX 4090** for Kepler, an **A100 80GB** for
-   Phaethon, or the A100 for both, one after the other). Choose the template **"RunPod PyTorch"** (any 2.x).
-   Click *Edit Template* and set **Container Disk 40 GB** and **Volume Disk 60 GB** (Phaethon needs room for
-   Qwen3). Then *Deploy On-Demand*.
+1. **Make an account** at runpod.io and add **$25** of credit (both models on one A100 take about 6 hours; if
+   the credit runs out, RunPod stops the pod, and the training with it).
+2. **Start a pod.** Go to *Pods* → *Deploy*:
+   - **Pod name:** anything, like `hyperion-training`.
+   - **GPU:** an **A100 SXM** (80 GB) or A100 PCIe, **1** of them. Kepler and Phaethon both train on it at once.
+   - **Template:** RunPod's **PyTorch** (any 2.x is fine).
+   - **Storage:** where it says "Nothing mounted at the template's path", click **Add volume** and give the
+     pod's own volume **60 GB** at `/workspace` (not a network volume: you won't need one).
+   - **Deploy Pod.**
 3. **Open a terminal.** When the pod says *Running*, click *Connect* → *Jupyter Lab*, then *File* → *New* →
    *Terminal*.
 4. **Get everything** (this also gets Kepler, Hermes, Orion and Phaethon):
@@ -37,32 +41,46 @@ its weights to int8 (a scale per column), so the weights you download are exactl
    bash setup.sh
    ```
    The last line should say which GPU it found.
-5. **Kepler** (keeps going if you close the browser; `tail -f` shows how it's doing, Ctrl+C stops watching):
+5. **Open the studio:**
    ```
-   nohup python3 train_kepler/train_torch.py > kepler.log 2>&1 &
-   tail -f kepler.log
+   python3 studio.py --price 2.19
    ```
-   Every 1,000 steps it asks 64 new questions and says how many programs were exactly right. It saves
-   `out/kepler/kepler.hyp.npz` whenever it gets more right. If the pod stops, start it again and add `--resume`.
-6. **Phaethon**, four steps, one after the other (each one waits for the one before):
-   ```
-   nohup sh -c "python3 train_phaethon/make_data.py && python3 train_phaethon/distill.py && python3 train_phaethon/sft.py && python3 train_phaethon/export.py && python3 train_phaethon/verifier.py" > phaethon.log 2>&1 &
-   tail -f phaethon.log
-   ```
-   - `make_data.py`: 14,000 practice conversations with real tool calls (a few minutes)
-   - `distill.py`: 6,000 everyday answers from Qwen3 itself, so it keeps what it knew (about 30 min)
-   - `sft.py`: the learning (about 2.5-3 h); it prints the loss and how long is left
-   - `export.py`: Phaethon in int8 for Hyperion (a few minutes)
-   - `verifier.py`: Phaethon answers 2,000 new questions, 4 times each; the verifier learns; and it says how
-     often Phaethon is right on its own and with best-of-4 (about 45 min)
+   (Put in what your pod costs an hour; RunPod shows it. It's only for the "so far" figure.)
+   It fills the terminal with a card for Kepler and a card for Phaethon, how the GPU is doing, and what's
+   ready to save. Press **a** to start both (or choose one with ← → and press **s**).
 
-   For the bigger Phaethon, put `--base Qwen/Qwen3-4B` after `distill.py` and `sft.py` (about twice as long).
-7. **Download what you made.** In Jupyter Lab's file list (left), open `hyperion-model-training/out/`, right-click
-   each file, *Download*:
-   - `out/kepler/kepler.hyp.npz` → put it in Kepler's `runs/kepler/` and rename it `best.npz`
-   - `out/phaethon/phaethon.hyp.npz`, `tokenizer.json`, `verifier.npz` → Phaethon's `runs/phaethon/`
-8. **Stop paying.** Back in RunPod's *Pods* page, click the square (stop), then the bin (terminate). A stopped
-   pod's disk still costs a little; a terminated one costs nothing (and its files are gone, so download first).
+   | Key | Does |
+   | --- | --- |
+   | ← → | choose Kepler or Phaethon |
+   | s / a | start the chosen one / start both (after a stop, it carries on from its last save) |
+   | x | stop the chosen one (it asks first) |
+   | l | its whole log (l again to go back) |
+   | u | save the finished models to Hugging Face, in a private repo |
+   | q | close the studio: **training carries on**; open it again any time with `python3 studio.py` |
+
+   Each card shows the step it's on, a progress bar, how long is left, the loss, and the number that
+   matters most (Kepler: how many questions it gets exactly right; Phaethon, at the end: how often it's right
+   with one answer and with best-of-4), with little graphs of how they've moved. Phaethon's five steps
+   (practice data, everyday answers, learning, export, verifier) light up as each one finishes.
+6. **Save them to Hugging Face** (instead of downloading 2 GB to your computer). When the "Ready to save" box
+   lists the files, press **u**. The first time, it asks for a token: on huggingface.co, click your picture →
+   **Settings** → **Access Tokens** → **Create new token**, type **Write**, copy it and paste it into the
+   studio (it shows dots), then press Enter twice (the second Enter saves to `YOURNAME/hyperion-models`, a
+   private repo). It says when every file is saved.
+7. **Stop paying.** On RunPod's *Pods* page, click the square (stop), then the bin (terminate). Terminating
+   deletes the pod's files, so save first.
+8. **Later, on any computer**, get the files back from Hugging Face:
+   ```
+   python3 -m pip install -U huggingface_hub
+   hf auth login
+   hf download YOURNAME/hyperion-models --local-dir hyperion-models
+   ```
+   then put `kepler/kepler.hyp.npz` in Kepler's `runs/kepler/` as `best.npz`, and the `phaethon/` files
+   in Phaethon's `runs/phaethon/`.
+
+Without the studio, the same things by hand: `nohup python3 train_kepler/train_torch.py > logs/kepler.log 2>&1 &`
+and `nohup python3 train_phaethon/all.py > logs/phaethon.log 2>&1 &` (all.py runs Phaethon's five steps and
+carries on where it got to), then `tail -f logs/phaethon.log`.
 
 ## Step by step: Hermes and Orion (on your own computer)
 
@@ -91,10 +109,12 @@ Phaethon writes conversations exactly as Qwen3's own chat template does. GitHub 
 
 ## The files
 
+- `studio.py`: start, watch and save everything from one screen
 - `setup.sh`, `requirements.txt`: getting ready
 - `common/hyperion_quant.py`: Hyperion's int8 maths in PyTorch; `common/paths.py`: finding the model repos
 - `train_kepler/`: Kepler in PyTorch (`model_torch.py`) and its training (`train_torch.py`)
-- `train_phaethon/`: `make_data.py`, `distill.py`, `sft.py`, `export.py`, `verifier.py`, and `qwen_torch.py`
+- `common/status.py`: how a run is going, in a small file the studio reads (out/status/)
+- `train_phaethon/`: `all.py` (the five steps in order), `make_data.py`, `distill.py`, `sft.py`, `export.py`, `verifier.py`, and `qwen_torch.py`
   (LoRA with Hyperion's maths, folding, export)
 - `train_hermes/train_es.py`, `train_orion/train_es.py`: their learning, over every core
 - `SPEC.md`: the exact settings

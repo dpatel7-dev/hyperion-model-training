@@ -23,6 +23,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
+from common.status import PHAETHON_STAGES, Status  # noqa: E402
 
 repo('kepler')
 repo('phaethon')
@@ -64,13 +65,14 @@ def questions(n, root, seed):
     return out
 
 
-def answer_all(model, tok, convs, tools, specs, rounds=4, batch=64, most=200):
+def answer_all(model, tok, convs, tools, specs, rounds=4, batch=64, most=200, status=None):
     """Every conversation answered, tools and all, in batches. Changes convs in place."""
     im_end = tok.convert_tokens_to_ids('<|im_end|>')
     todo = list(range(len(convs)))
-    for _ in range(rounds):
+    for r in range(rounds):
         if not todo:
             break
+        finished = len(convs) - len(todo)
         nxt = []
         for at in range(0, len(todo), batch):
             idx = todo[at:at + batch]
@@ -87,6 +89,8 @@ def answer_all(model, tok, convs, tools, specs, rounds=4, batch=64, most=200):
                     for c in calls:
                         convs[i].append({'role': 'tool', 'content': tools.run(c['name'], c['arguments'])})
                     nxt.append(i)
+            if status:                            # answers finished: before this round, plus this round's that need no more
+                status.update(step=finished + at + len(idx) - len(nxt), note='answering, round %d of up to %d' % (r + 1, rounds))
         todo = nxt
 
 
@@ -138,7 +142,10 @@ def main(argv=None):
     qs = questions(args.questions, root, args.seed)
     convs = [[{'role': 'system', 'content': SYSTEM}, {'role': 'user', 'content': q}] for q, _ in qs for _ in range(args.tries)]
     t0 = time.time()
-    answer_all(model, tok, convs, tools, specs)
+    status = Status('phaethon', PHAETHON_STAGES)
+    status.stage('verifier', total=len(convs), unit='answers')
+    answer_all(model, tok, convs, tools, specs, status=status)
+    status.update(step=len(convs), note='the verifier is learning right from wrong', force=True)
     print('%d answers in %.0f min' % (len(convs), (time.time() - t0) / 60), flush=True)
     finals = [c[-1]['content'] if c[-1]['role'] == 'assistant' else '' for c in convs]
     y = np.array([right(a, qs[i // args.tries][1]) for i, a in enumerate(finals)], np.float32)
@@ -168,6 +175,8 @@ def main(argv=None):
     print('On %d new questions: one answer right %.0f%%; best of %d (verifier + vote) right %.0f%%; the verifier agrees '
           'with the marks %.0f%% of the time.' % (args.held, 100 * np.mean(one), args.tries, 100 * np.mean(best), 100 * agree))
     print('wrote %s and report.json' % os.path.join(args.out, 'verifier.npz'))
+    status.metric('right, best of %d' % args.tries, float(np.mean(best)), '%d%%' % round(100 * np.mean(best)))
+    status.done('one answer right %d%% · best of %d right %d%%' % (round(100 * np.mean(one)), args.tries, round(100 * np.mean(best))))
 
 
 if __name__ == '__main__':
