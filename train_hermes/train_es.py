@@ -1,0 +1,123 @@
+"""Train Hermes's skills on a computer with many cores (a RunPod CPU pod, or a mini PC): the same learning as
+Hermes's own train.py (copy the ordinary rule, then evolution strategies, with Hyperion's exact int8 maths),
+with the crowd of pilots spread over every core.
+
+    python3 train_hermes/train_es.py --skill home                 # one skill
+    python3 train_hermes/train_es.py --skill all                  # home, battery, robot, sorting, lander in turn
+    python3 train_hermes/train_es.py --skill home --like ../Hermes/examples/my-home.json
+
+It saves out/hermes/hermes-SKILL.npz (and its .es.npz), which Hermes's train.py --resume carries on from,
+on the Arty.
+"""
+import argparse
+import json
+import multiprocessing as mp
+import os
+import sys
+import time
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from common.paths import repo  # noqa: E402
+
+repo('hermes')
+import hyperion_engine  # noqa: E402
+from hermes import skills  # noqa: E402
+from hermes.es import ES, evaluate, ranks  # noqa: E402
+from hermes.imitate import imitate  # noqa: E402
+from hermes.policy import Pilot  # noqa: E402
+from hermes.skills import SKILLS, run, sizes  # noqa: E402
+
+_W = {}
+
+
+def _init(skill, like):
+    skills.set_like(like)
+    _W['pilot'] = Pilot(sizes(skill))
+    _W['eng'] = hyperion_engine.Engine('numpy')
+    _W['skill'] = skill
+
+
+def _score(job):
+    flat, worlds, seed = job
+    return evaluate(_W['pilot'], _W['eng'], flat, worlds, seed, 0.0, skill=_W['skill'])[0]
+
+
+class ParallelES(ES):
+    def generation_on(self, pool, worlds, seed):
+        eps = self.rng.standard_normal((self.pairs, self.theta.size))
+        jobs = [(self.theta + sign * self.sigma * e, worlds, seed) for e in eps for sign in (1, -1)]
+        scores = pool.map(_score, jobs)
+        r = ranks(np.array(scores)).reshape(self.pairs, 2)
+        grad = ((r[:, 0] - r[:, 1])[:, None] * eps).sum(0) / (self.pairs * self.sigma)
+        grad -= 0.005 * self.theta
+        self.t += 1
+        self.m = 0.9 * self.m + 0.1 * grad
+        self.v = 0.999 * self.v + 0.001 * grad * grad
+        self.theta += self.lr * (self.m / (1 - 0.9 ** self.t)) / (np.sqrt(self.v / (1 - 0.999 ** self.t)) + 1e-8)
+        self.pilot.set_flat(self.theta)
+        return float(np.mean(scores))
+
+
+def check(pilot, eng, skill, n=128):
+    env = run(skill, lambda obs, env: pilot.act(eng, obs), n=n, seed=10 ** 6)
+    return float(env.result().mean()), env.report()
+
+
+def train(skill, args):
+    like = json.load(open(args.like)) if args.like else {}
+    skills.set_like(like)
+    eng = hyperion_engine.Engine('numpy')
+    out = os.path.join(args.out, 'hermes-%s.npz' % skill)
+    pilot = Pilot(sizes(skill), seed=args.seed)
+    start, best = 0, -np.inf
+    if args.resume and os.path.exists(out):
+        pilot, extra = Pilot.load(out)
+        start, best = extra.get('generation', 0), extra.get('best', -np.inf)
+    else:
+        imitate(pilot, skill, seed=args.seed)
+    es = ParallelES(pilot, args.pairs, args.sigma, args.lr, seed=args.seed + start, skill=skill)
+    if args.resume and os.path.exists(out + '.es.npz'):
+        es.load_state(np.load(out + '.es.npz'))
+    rule = run(skill, SKILLS[skill].rule, n=128, seed=10 ** 6)
+    print('Hermes, %s: the ordinary rule scores %.1f (%s)' % (skill, rule.result().mean(), ', '.join('%s %.2f' % kv for kv in rule.report().items())), flush=True)
+    t0 = time.time()
+    with mp.Pool(args.workers, initializer=_init, initargs=(skill, like)) as pool:
+        for g in range(start, args.generations):
+            crowd = es.generation_on(pool, args.worlds, args.seed * 100003 + g)
+            if (g + 1) % args.every == 0 or g + 1 == args.generations:
+                score, rep = check(pilot, eng, skill)
+                print('generation %5d  crowd %7.1f  pilot %7.1f  %s  (%.0f min)' % (
+                    g + 1, crowd, score, ', '.join('%s %.2f' % kv for kv in rep.items()), (time.time() - t0) / 60), flush=True)
+                extra = {'generation': g + 1, 'best': max(best, score), 'backend': 'numpy (hyperion-model-training)',
+                         'skill': skill, 'rule': float(rule.result().mean()), 'like': like}
+                if score > best:
+                    best = score
+                    pilot.save(out, extra)
+                    np.savez(out + '.es.npz', **es.state())
+    print('saved %s (best %.1f; the rule %.1f)' % (out, best, rule.result().mean()), flush=True)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--skill', default='all', choices=('all',) + tuple(sorted(SKILLS)))
+    ap.add_argument('--like', metavar='JSON')
+    ap.add_argument('--generations', type=int, default=600)
+    ap.add_argument('--pairs', type=int, default=16)
+    ap.add_argument('--worlds', type=int, default=24)
+    ap.add_argument('--sigma', type=float, default=0.05)
+    ap.add_argument('--lr', type=float, default=0.03)
+    ap.add_argument('--every', type=int, default=25)
+    ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
+    ap.add_argument('--out', default='out/hermes')
+    ap.add_argument('--resume', action='store_true')
+    ap.add_argument('--seed', type=int, default=0)
+    args = ap.parse_args(argv)
+    os.makedirs(args.out, exist_ok=True)
+    for skill in (('home', 'battery', 'robot', 'sorting', 'lander') if args.skill == 'all' else (args.skill,)):
+        train(skill, args)
+
+
+if __name__ == '__main__':
+    main()
