@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import status as S  # noqa: E402
 from common.paths import repo  # noqa: E402
 
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GPU_JOBS = ('kepler', 'phaethon')
 WAIT = 20
 
@@ -96,16 +97,30 @@ def main(argv=None):
     status.stage('starting')
     status.update(note='installing vLLM and downloading the model the first time (10-30 minutes)', force=True)
     print('== the GPU is free: starting the brain (bash serve.sh in %s)' % where, flush=True)
-    p = subprocess.Popen(['bash', 'serve.sh'], cwd=where, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                         bufsize=1)
-    last = ''
-    for chunk in p.stdout:
-        for line in chunk.replace('\r', '\n').split('\n'):
-            line = line.strip()
-            if line:
-                print(line, flush=True)
-                last = line
-                status.update(note=line[:200])
+    # serve.sh's own output goes to a file that's read as it grows: the brain it leaves running in the background
+    # must not hold on to anything of ours
+    os.makedirs(os.path.join(HERE, 'logs'), exist_ok=True)
+    said_file = os.path.join(HERE, 'logs', 'code-serve.log')
+    last, at = '', 0
+    with open(said_file, 'w') as out:
+        p = subprocess.Popen(['bash', 'serve.sh'], cwd=where, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+
+        def read_on():
+            nonlocal last, at
+            with open(said_file, 'rb') as f:
+                f.seek(at)
+                new = f.read()
+                at += len(new)
+            for line in new.decode('utf-8', 'replace').replace('\r', '\n').split('\n'):
+                line = line.strip()
+                if line:
+                    print(line, flush=True)
+                    last = line
+                    status.update(note=line[:200])
+        while p.poll() is None:
+            read_on()
+            time.sleep(1)
+        read_on()
     if p.wait() != 0:
         status.failed(last or 'serve.sh stopped')
         return p.returncode

@@ -262,7 +262,8 @@ class TestCodeBrain(unittest.TestCase):
             os.makedirs(os.path.join(code, 'phaethon_code'))
             write(os.path.join(code, 'serve.sh'),
                   'mkdir -p logs\nif [ "$1" = stop ]; then kill $(cat logs/brain.pid); echo stopped; exit 0; fi\n'
-                  'sleep 60 & echo $! > logs/brain.pid\necho "The brain is ready (port 8000)."\n')
+                  'setsid nohup sleep 60 > /dev/null 2>&1 < /dev/null & echo $! > logs/brain.pid\n'
+                  'echo "The brain is ready (port 8000)."\n')
             status = os.path.join(d, 'status')
             os.makedirs(status)
             env = dict(os.environ, HYPERION_STATUS=status, HYPERION_CODE=code, PATH='/usr/bin:/bin')
