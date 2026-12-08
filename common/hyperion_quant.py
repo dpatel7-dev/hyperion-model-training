@@ -40,10 +40,30 @@ def _int8(x, dim):
     return torch.clamp(torch.round(x.detach() / s), -127, 127), s
 
 
+_OUT_DTYPE = {}
+
+
+def _mm32(a, b):
+    """a @ b for bfloat16 a and b holding whole numbers, added up and given back in float32. On a GPU whose PyTorch
+    has mm's out_dtype (2.12 and newer), the bfloat16 tensor cores do it; anywhere else, float32 does (the same
+    numbers, without the speed). A plain bfloat16 matmul would round its answer to bfloat16: not exact."""
+    if a.is_cuda and _OUT_DTYPE.get('ok', True):
+        try:
+            lead = a.shape[:-2]
+            if b.dim() == 2:
+                out = torch.mm(a.reshape(-1, a.shape[-1]), b, out_dtype=torch.float32)
+                return out.reshape(*a.shape[:-1], b.shape[-1])
+            aa, bb = a.reshape(-1, *a.shape[-2:]), b.expand(*lead, *b.shape[-2:]).reshape(-1, *b.shape[-2:])
+            return torch.bmm(aa, bb, out_dtype=torch.float32).reshape(*lead, a.shape[-2], b.shape[-1])
+        except TypeError:
+            _OUT_DTYPE['ok'] = False                   # (an older PyTorch: float32 from now on)
+    return torch.matmul(a.float(), b.float())
+
+
 class _FastQMM(torch.autograd.Function):
     """q_rows(x) @ q_cols(w), with the int8 values themselves multiplied in bfloat16 (they fit exactly: bfloat16
-    holds every whole number up to 256), added up in float32, then scaled. Gradients go straight through the
-    rounding, as in the slow way, and are worked out in bfloat16 (as mixed-precision training does)."""
+    holds every whole number up to 256), added up in float32 (_mm32), then scaled. Gradients go straight through
+    the rounding, as in the slow way, and are worked out in bfloat16 (as mixed-precision training does)."""
 
     @staticmethod
     def forward(ctx, x, w):
@@ -52,7 +72,7 @@ class _FastQMM(torch.autograd.Function):
         xb, wb = xi.to(torch.bfloat16), wi.to(torch.bfloat16)
         ctx.save_for_backward(xb, sx, wb, sw)
         ctx.w2d = w.dim() == 2
-        return torch.matmul(xb, wb).float() * sx * sw
+        return _mm32(xb, wb) * sx * sw
 
     @staticmethod
     def backward(ctx, g):

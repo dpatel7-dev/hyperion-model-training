@@ -100,7 +100,7 @@ makes every script take **Nyx**'s settings instead, and keep its files in `out-n
 | | Primal | Nyx |
 |---|---|---|
 | Pod | one A100 SXM 80 GB, about 5-6 h | one H200 141 GB, about 12-15 h; 300 GB volume |
-| Kepler | `base.json`, 14.3M; 30,000 steps, batch 128, lr 3e-4, 500 warm-up, checked every 1,000 | `nyx.json`: width 640, 10 heads, 12 layers, MLP 2,560, context 384 (59M); 60,000 steps, batch 192, lr 2.5e-4, 1,500 warm-up, checked every 2,000; **fast int8**: the int8 values (exact in bfloat16) multiplied in bfloat16 and the scales applied after, the same numbers as float32 int8 maths (tested) |
+| Kepler | `base.json`, 14.3M; 30,000 steps, batch 128, lr 3e-4, 500 warm-up, checked every 1,000 | `nyx.json`: width 640, 10 heads, 12 layers, MLP 2,560, context 384 (59M); 60,000 steps, batch 192, lr 2.5e-4, 1,500 warm-up, checked every 2,000; **fast int8**: the int8 values (exact in bfloat16) multiplied on the bfloat16 tensor cores and added up in float32 (`torch.mm`/`bmm` with `out_dtype`, PyTorch 2.12 and newer; older ones do it in float32), the scales applied after: the same numbers as float32 int8 maths (tested) |
 | Kepler's trader | 32 wide, 300 generations, 240 markets, 24 a generation, 12 pairs | 96 wide, 900 generations, 720 markets, 48 a generation, 32 pairs |
 | Hermes | 5 skills, Hermes's own sizes (64×64; lander 32×32); 600 generations, 16 pairs, 24 worlds, σ 0.05, Adam 0.03 | 7 skills (adds `ev` and `building`), 128×128 (lander 64×64); 1,200 generations, 24 pairs, 32 worlds, σ 0.04, Adam 0.02; wider worlds (below); lander wind 1.0 |
 | Orion routes | 32 wide, 600 generations, 24 pairs, 20 stops | 96 wide, 1,200 generations, 32 pairs, 25 stops |
