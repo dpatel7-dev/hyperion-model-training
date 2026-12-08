@@ -18,6 +18,8 @@ import time
 ROOT = os.environ.get('HYPERION_STATUS', 'out/status')
 KEPLER_STAGES = ['learning', 'trading base']
 ORION_STAGES = ['routes', 'crews']
+HERMES_STAGES = ['home', 'battery', 'robot', 'sorting', 'lander']
+CODE_STAGES = ['waiting for the GPU', 'starting', 'ready']
 PHAETHON_STAGES = ['practice data', 'everyday answers', 'learning', 'export', 'verifier']
 EVERY = 2.0
 

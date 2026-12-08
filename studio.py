@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Hyperion's training studio: start, watch and save Kepler, Phaethon and Orion, all on one screen.
+"""Hyperion's training studio: start, watch and save Kepler, Phaethon, Orion and Hermes, and start Phaethon Code's
+brain, all on one screen.
 
     python3 studio.py                  # open it
     python3 studio.py --price 2.19     # what the pod costs an hour, so it can show what you've spent so far
 
-Keys:  ← →  choose    s  start (or carry on)    a  start all    x  stop    l  its log
+Keys:  m  menu    ← →  choose    s  start (or carry on)    a  start all    x  stop    l  its log
        u  save the finished models to Hugging Face (private)    q  close the studio (training keeps going)
 
 Training runs on its own, in the background: close the studio (or the browser) and it carries on; open the
@@ -40,11 +41,19 @@ JOBS = {
                            ('out/phaethon/lora.pt', 'phaethon/lora.pt')]},
     'orion': {'name': 'Orion', 'color': '#5fd3c6', 'for': 'plans: deliveries, and crews\' jobs', 'log': 'logs/orion.log',
               'files': [('out/orion/orion.npz', 'orion/orion.npz'), ('out/orion/crew.npz', 'orion/crew.npz')]},
+    'hermes': {'name': 'Hermes', 'color': '#ffb36b', 'for': 'quick decisions: home, battery, robots', 'log': 'logs/hermes.log',
+               'files': [('out/hermes/hermes-%s.npz' % k, 'hermes/hermes-%s.npz' % k) for k in S.HERMES_STAGES]},
+    'code': {'name': 'Phaethon Code', 'color': '#c3e88d', 'for': 'the coder: not trained, downloaded', 'log': 'logs/code.log',
+             'files': []},
 }
-ORDER = ['kepler', 'phaethon', 'orion']
+ORDER = ['kepler', 'phaethon', 'orion', 'hermes', 'code']
+TRAINING = ['kepler', 'phaethon', 'orion', 'hermes']
 HINT = {'kepler': 'About 2-3 hours on this GPU, then a couple of minutes for its trading base.',
         'phaethon': 'About 4-5 hours, in five steps.',
-        'orion': 'About an hour, on the CPU\'s cores: it can run alongside the other two.'}
+        'orion': 'About an hour, on the CPU\'s cores: it runs alongside the others.',
+        'hermes': 'About an hour for its five skills, on the CPU\'s cores: it runs alongside the others.',
+        'code': 'Not trained: its 58 GB brain is downloaded and started once the GPU is free.'}
+CODE_DISK_GB = 75
 
 
 def _rgb(h):
@@ -201,12 +210,31 @@ def job_state(job, root=None):
             return 'failed', {'error': 'it stopped before it began: press l to see why'}
         return ('starting' if running else 'new'), {}
     if st.get('state') == 'done':
+        if job == 'code':                              # Phaethon Code: "done" means its brain came up; is it still there?
+            return ('ready' if code_brain_alive() else 'stopped'), st
         return 'done', st
     if st.get('state') == 'failed':                   # (a new run sets it back to running when it starts)
         return 'failed', st
     if running:
         return 'running', st
     return 'stopped', st
+
+
+def code_folder():
+    for name in ('Phaetheon-Code', 'phaetheon-code'):
+        p = os.path.join(os.path.dirname(HERE), name)
+        if os.path.isdir(p):
+            return p
+    return None
+
+
+def code_brain_alive():
+    where = code_folder()
+    try:
+        with open(os.path.join(where, 'logs', 'brain.pid')) as f:
+            return alive(int(f.read().strip()))
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def eta(st):
@@ -242,7 +270,8 @@ class Gpu:
 
 # ── drawing ────────────────────────────────────────────────────────────────────────────────────────
 PILL = {'new': ('○ not started', FAINT), 'starting': ('◌ starting', AMBER), 'running': ('● training', GREEN),
-        'stopped': ('■ stopped', AMBER), 'failed': ('✗ stopped with an error', RED), 'done': ('✓ done', GREEN)}
+        'stopped': ('■ stopped', AMBER), 'failed': ('✗ stopped with an error', RED), 'done': ('✓ done', GREEN),
+        'ready': ('● ready', GREEN)}
 
 
 def draw_card(c, x, y, w, h, job, state, st, selected):
@@ -251,6 +280,8 @@ def draw_card(c, x, y, w, h, job, state, st, selected):
     text, fg = PILL[state]
     if state == 'running' and st.get('stage') and len(st.get('stages') or []) > 1:
         text = '● %s' % st['stage']
+    if job == 'code' and state == 'running' and st.get('stage') == 'waiting for the GPU':
+        text, fg = '◌ waiting for the GPU', AMBER
     c.box(x, y, w, h, color if selected else FAINT, title=('▸ ' if selected else '') + J['name'], right=(text, fg))
     ix, iw = x + 2, w - 4
     c.limit, c.bottom = ix + iw, y + h - 1
@@ -267,7 +298,7 @@ def _card_body(c, ix, iw, y, h, job, state, st, color):
     c.put(ix, yy, about[:iw], DIM)
     yy += 1
     stages = st.get('stages') or []
-    if len(stages) > 1:                                    # a job's steps, as a row of dots
+    if len(stages) > 1 and job != 'code':                  # a job's steps, as a row of dots
         done_set = set(st.get('done_stages') or [])
         full = sum(len(n) + 4 for n in stages) <= iw
         xx = ix
@@ -283,9 +314,16 @@ def _card_body(c, ix, iw, y, h, job, state, st, color):
         c.put(ix, yy + 1, 'Press ', DIM)
         c.put(ix + 6, yy + 1, ' s ', PAPER, color, True)
         c.put(ix + 10, yy + 1, 'to start %s.' % J['name'], DIM)
-        for k, line in enumerate(textwrap.wrap(HINT[job], max(10, iw))[:3]):
+        lines = textwrap.wrap(HINT[job], max(10, iw))[:3]
+        for k, line in enumerate(lines):
             c.put(ix, yy + 3 + k, line, FAINT)
+        if job == 'code':
+            free = disk_free_gb()
+            if free < CODE_DISK_GB:
+                c.put(ix, yy + 3 + len(lines), ('Needs %d GB of free disk (this has %d).' % (CODE_DISK_GB, free))[:iw], RED)
         return
+    if job == 'code':
+        return _code_body(c, ix, iw, yy, y, h, state, st)
     total, step = st.get('total'), st.get('step') or 0
     frac = (step / total) if total else (1.0 if state == 'done' else 0.0)
     if state == 'done':
@@ -295,7 +333,7 @@ def _card_body(c, ix, iw, y, h, job, state, st, color):
     yy += 1
     bar(c, ix, yy, iw - 6, frac, color)
     c.put(ix + iw - 5, yy, '%4d%%' % round(100 * frac), color, bold=True)
-    yy += 2
+    yy += 2 if h >= 11 else 1
     m = st.get('metric')
     if m:
         c.put(ix, yy, m['name'], DIM)
@@ -326,6 +364,45 @@ def _card_body(c, ix, iw, y, h, job, state, st, color):
         c.put(ix, yy, note[:iw], FAINT)
 
 
+def _code_body(c, ix, iw, yy, y, h, state, st):
+    """Phaethon Code's card: it isn't trained, so no progress bar: what it's waiting for, then how to use it."""
+    where = code_folder() or '../Phaetheon-Code'
+    if state == 'ready':
+        c.put(ix, yy, 'The brain is running on this pod.', GREEN, bold=True)
+        c.put(ix, yy + 2, 'In a terminal:', DIM)
+        c.put(ix, yy + 3, 'cd %s' % where, INK)
+        c.put(ix, yy + 4, 'python3 coder.py --check', INK)
+        c.put(ix, yy + 6, 'x stops it (and frees the GPU).', FAINT)
+        return
+    if state == 'running':
+        stage = st.get('stage')
+        c.put(ix, yy, (stage or '')[:1].upper() + (stage or '')[1:], INK, bold=True)
+        tips = {'waiting for the GPU': 'It starts by itself when Kepler and Phaethon finish training.',
+                'starting': 'The first time: installing vLLM, then downloading the model (58 GB), 10-30 min.'}
+        for k, line in enumerate(textwrap.wrap(tips.get(stage, ''), max(10, iw))[:2]):
+            c.put(ix, yy + 1 + k, line, DIM)
+        note = st.get('note')
+        if note:
+            for k, line in enumerate(textwrap.wrap(note, max(10, iw))[:2]):
+                c.put(ix, yy + 4 + k, line, FAINT)
+        return
+    if state == 'stopped':
+        c.put(ix, yy, '■ the brain isn\'t running', AMBER)
+        c.put(ix, yy + 1, 'Press s to start it again.', DIM)
+        return
+    if state == 'failed':
+        for k, line in enumerate(textwrap.wrap('✗ ' + (st.get('error') or 'it stopped'), max(10, iw))[:3]):
+            c.put(ix, yy + k, line, RED)
+        c.put(ix, yy + 4, 'Press l to see the log, s to try again.'[:iw], DIM)
+
+
+def disk_free_gb():
+    try:
+        return shutil.disk_usage('/workspace' if os.path.isdir('/workspace') else HERE).free / 1e9
+    except OSError:
+        return 0.0
+
+
 def draw_main(c, ui):
     w, h = c.w, c.h
     # the header: a little chip, the name, and what this pod is up to
@@ -333,7 +410,7 @@ def draw_main(c, ui):
     c.put(2, 2, '▝▀▘', AMBER)
     xx = c.put(6, 1, 'hyperion', COPPER, bold=True)
     c.put(xx + 1, 1, '· model training studio', INK)
-    c.put(6, 2, 'Kepler, Phaethon and Orion, trained the way the chip computes (int8)', DIM)
+    c.put(6, 2, 'Kepler, Phaethon, Orion and Hermes, trained the way the chip computes (int8) · and Phaethon Code', DIM)
     g = ui.gpu.info
     starts = [st.get('started') for st in (S.read(j) for j in ORDER) if st and st.get('started')]
     right = []
@@ -353,9 +430,11 @@ def draw_main(c, ui):
     # the cards: side by side if there's room, else in rows
     top = 4
     states = {j: job_state(j) for j in ORDER}
-    cols = len(ORDER) if w >= 40 * len(ORDER) else 2 if w >= 96 else 1
+    cols = 3 if w >= 120 else 2 if w >= 80 else 1
     rows = -(-len(ORDER) // cols)
-    ch = 11 if h >= top + rows * 12 + 8 else max(6, (h - 10) // rows - 1)
+    def room_for(ch, log=True):
+        return top + rows * (ch + 1) + 5 + 4 + (4 if log else 0) + 4 <= h
+    ch = 11 if room_for(11) else 10 if room_for(10) or room_for(10, False) else max(6, (h - 10) // rows - 1)
     cw = (w - 4 - 2 * (cols - 1)) // cols
     for k, j in enumerate(ORDER):
         r, col = divmod(k, cols)
@@ -378,17 +457,18 @@ def draw_main(c, ui):
         c.limit = w - 4
         c.put(x, yy, 'No GPU here (nvidia-smi isn\'t answering): fine for looking, not for training.', DIM)
         c.limit = None
-    du = shutil.disk_usage('/workspace' if os.path.isdir('/workspace') else HERE)
     x = c.put(4, yy + 1, 'disk ', DIM)
-    free_gb = du.free / 1e9
+    free_gb = disk_free_gb()
     x = c.put(x, yy + 1, '%.0f GB free' % free_gb, GREEN if free_gb > 10 else RED, bold=True)
     c.limit = w - 4
     c.put(x + 3, yy + 1, 'logs in logs/ · models in out/ · close the studio any time: training carries on', FAINT)
     c.limit = None
     y += 5
-    # ready to save
+    # ready to save, or saving
     ready = [(loc, rem) for j in ORDER for loc, rem in JOBS[j]['files'] if os.path.exists(os.path.join(HERE, loc))]
-    if y + 3 < h - 2:
+    if ui.upload and y + 4 < h - 2:
+        y = draw_upload(c, ui, y)
+    elif y + 3 < h - 2:
         c.box(2, y, w - 4, 3, AMBER, title='Ready to save')
         if ready:
             text = ' · '.join('%s %s' % (os.path.basename(l_), size(os.path.join(HERE, l_))) for l_, _ in ready)
@@ -407,6 +487,46 @@ def draw_main(c, ui):
             c.put(4, y + 1 + k, line, RED if ('Error' in line or 'Traceback' in line) else GREEN if line.startswith('==') else DIM)
         c.limit = None
     draw_keys(c, ui)
+
+
+def draw_upload(c, ui, y):
+    """The saving to Hugging Face, file by file, inside the studio. Returns the next free row."""
+    up = ui.upload
+    w, h = c.w, c.h
+    files = up['files']
+    room = max(1, min(len(files), h - 4 - y - 3))
+    sent = sum(1 for f in files if f['state'] in ('done', 'same'))
+    if up.get('error'):
+        right = ('✗ stopped', RED)
+    elif up.get('finished'):
+        right = ('✓ all saved', GREEN)
+    else:
+        right = ('%d of %d' % (sent, len(files)), SKY)
+    c.box(2, y, w - 4, room + 2 + (1 if up.get('error') or up.get('finished') else 0), SKY,
+          title='Saving to Hugging Face · %s' % (up.get('repo') or '…'), right=right)
+    now = next((k for k, f in enumerate(files) if f['state'] == 'sending'), 0)
+    first = max(0, min(now - room // 2, len(files) - room))
+    c.limit = w - 4
+    spin = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[int(time.time() * 8) % 10]
+    for k, f in enumerate(files[first:first + room]):
+        yy = y + 1 + k
+        mark, col = {'done': ('✓', GREEN), 'same': ('=', DIM), 'sending': (spin, SKY), 'failed': ('✗', RED)}.get(f['state'], ('·', FAINT))
+        c.put(4, yy, mark, col, bold=True)
+        x = c.put(6, yy, f['rem'], INK if f['state'] != 'waiting' else DIM)
+        x = c.put(x + 2, yy, f['size'], DIM)
+        if f['state'] == 'sending':
+            c.put(x + 2, yy, 'sending… %s' % nice_time(time.time() - f['t0']), SKY)
+        elif f['state'] == 'done':
+            c.put(x + 2, yy, 'saved in %s' % nice_time(f['secs']), FAINT)
+        elif f['state'] == 'same':
+            c.put(x + 2, yy, 'already saved, unchanged', FAINT)
+    yy = y + 1 + room
+    if up.get('error'):
+        c.put(4, yy, up['error'], RED, bold=True)
+    elif up.get('finished'):
+        c.put(4, yy, 'Everything is on huggingface.co/%s (private). Press u again after more finish.' % up['repo'], GREEN, bold=True)
+    c.limit = None
+    return yy + 2 if (up.get('error') or up.get('finished')) else yy + 1
 
 
 def log_tail(job, n):
@@ -430,13 +550,85 @@ def draw_keys(c, ui):
         return
     if ui.msg and time.time() - ui.msg[2] < 8:
         c.put(2, y - 1, ui.msg[0][:c.w - 4], ui.msg[1], bold=True)
-    keys = [('←→', 'choose'), ('s', 'start'), ('a', 'start all'), ('x', 'stop'), ('l', 'log'), ('u', 'save to Hugging Face'), ('q', 'close')]
+    keys = [('m', 'menu'), ('←→', 'choose'), ('s', 'start'), ('a', 'start all'), ('x', 'stop'), ('l', 'log'),
+            ('u', 'save to Hugging Face'), ('q', 'close')]
     x = 2
     for k, what in keys:
         if x + len(k) + len(what) + 4 > c.w:
             break
-        x = c.put(x, y, ' %s ' % k, PAPER, COPPER if k in ('s', 'a') else SKY if k == 'u' else DIM, True)
+        x = c.put(x, y, ' %s ' % k, PAPER, COPPER if k in ('s', 'a', 'm') else SKY if k == 'u' else DIM, True)
         x = c.put(x + 1, y, what, INK) + 2
+
+
+def menu_items(ui):
+    """[(what, label, a few words more)]: what the menu offers now."""
+    job = ORDER[ui.sel]
+    name = JOBS[job]['name']
+    state = job_state(job)[0]
+    if job == 'code':
+        one = ('stop1', 'Stop Phaethon Code\'s brain', 'frees the GPU') if state in ('running', 'starting', 'ready') else \
+              ('start1', 'Start Phaethon Code\'s brain', 'when the GPU is free')
+    elif state in ('running', 'starting'):
+        one = ('stop1', 'Stop %s' % name, 'it carries on from its last save next time')
+    else:
+        one = ('start1', ('Carry on with %s' if state in ('stopped', 'failed') else 'Start %s') % name,
+               'done already' if state == 'done' else '')
+    base = 'Qwen3-4B (bigger)' if ui.base and '4B' in ui.base else 'Qwen3-1.7B'
+    return [('all', 'Start everything', 'every model; Phaethon Code waits for the GPU'),
+            ('scratch', 'Start everything from scratch', 'puts what\'s there aside and trains it all again'),
+            one,
+            ('stopall', 'Stop everything', 'training carries on from its last save next time'),
+            ('log', 'Show %s\'s log' % name, ''),
+            ('save', 'Save to Hugging Face', 'every finished model, to a private repo'),
+            ('price', 'What the pod costs an hour: %s' % ('$%.2f' % ui.price if ui.price else 'not set'), 'for the "so far" figure'),
+            ('base', 'Phaethon\'s base: %s' % base, 'Enter switches it (before Phaethon starts)'),
+            ('repo', 'Hugging Face repo: %s' % ui.repo, 'where Save puts things'),
+            ('help', 'What the keys do', ''),
+            ('quit', 'Close the studio', 'training carries on')]
+
+
+def draw_menu(c, ui):
+    items = menu_items(ui)
+    ui.menu = min(ui.menu, len(items) - 1)
+    w = min(c.w - 4, 76)
+    h = min(c.h - 2, len(items) + 4)
+    x, y = (c.w - w) // 2, max(1, (c.h - h) // 2)
+    c.fill(x, y, w, h, CARD)
+    c.box(x, y, w, h, COPPER, bg=CARD, title='Menu', right=('↑↓ choose · Enter · Esc', DIM))
+    first = max(0, ui.menu - (h - 5))
+    c.limit = x + w - 2
+    for k, (_, label, more) in enumerate(items[first:first + h - 4]):
+        yy = y + 2 + k
+        on = first + k == ui.menu
+        if on:
+            c.fill(x + 1, yy, w - 2, 1, TRACK)
+        xx = c.put(x + 2, yy, ('▸ ' if on else '  ') + label, INK if on else DIM, TRACK if on else CARD, on)
+        if more:
+            c.put(xx + 2, yy, more, FAINT, TRACK if on else CARD)
+    c.limit = None
+
+
+HELP = [('m', 'the menu: everything below, and the settings'),
+        ('← → (or 1-5)', 'choose a card'),
+        ('s', 'start the chosen one (after a stop, it carries on from its last save)'),
+        ('a', 'start everything (Phaethon Code waits until the GPU is free)'),
+        ('x', 'stop the chosen one (it asks first)'),
+        ('l', 'the chosen one\'s whole log (l again to go back)'),
+        ('u', 'save every finished model to Hugging Face (only what changed)'),
+        ('q', 'close the studio: training carries on; open it again with python3 studio.py')]
+
+
+def draw_help(c, ui):
+    w = min(c.w - 4, 90)
+    h = min(c.h - 2, len(HELP) + 5)
+    x, y = (c.w - w) // 2, max(1, (c.h - h) // 2)
+    c.fill(x, y, w, h, CARD)
+    c.box(x, y, w, h, SKY, bg=CARD, title='The keys', right=('any key: back', DIM))
+    c.limit = x + w - 2
+    for k, (key, what) in enumerate(HELP[:h - 4]):
+        xx = c.put(x + 2, y + 2 + k, ' %s ' % key, PAPER, SKY, True)
+        c.put(max(xx + 2, x + 18), y + 2 + k, what, INK, CARD)
+    c.limit = None
 
 
 def draw_log(c, ui):
@@ -453,6 +645,10 @@ def draw_log(c, ui):
 def render(ui, w, h):
     c = Canvas(w, h)
     (draw_log if ui.view == 'log' else draw_main)(c, ui)
+    if ui.view == 'menu':
+        draw_menu(c, ui)
+    elif ui.view == 'help':
+        draw_help(c, ui)
     return c
 
 
@@ -468,6 +664,16 @@ def start(job, base=None):
     elif job == 'orion':
         cmd = [sys.executable, '-u', 'train_orion/all.py']
         again = os.path.exists(os.path.join(HERE, 'out/orion/orion.npz'))
+    elif job == 'hermes':
+        cmd = [sys.executable, '-u', 'train_hermes/all.py']
+        again = os.path.exists(os.path.join(HERE, 'out/hermes'))
+    elif job == 'code':
+        if state == 'ready':
+            return 'Phaethon Code\'s brain is already running.'
+        if code_folder() is None:
+            return 'Phaethon Code isn\'t here: run bash setup.sh (it gets it).'
+        cmd = [sys.executable, '-u', 'tools/code_brain.py']
+        again = False
     else:
         cmd = [sys.executable, '-u', 'train_phaethon/all.py'] + (['--base', base] if base else [])
         again = os.path.exists(os.path.join(HERE, 'out/phaethon/lora.pt'))
@@ -484,41 +690,157 @@ def start(job, base=None):
 
 def stop(job):
     pidfile = os.path.join(HERE, S.ROOT, job + '.pid')
+    said = '%s isn\'t running.' % JOBS[job]['name']
     try:
-        pid = int(open(pidfile).read().strip())
+        with open(pidfile) as f:
+            pid = int(f.read().strip())
         os.killpg(pid, signal.SIGTERM)
-        return '%s stopped. Press s to carry on later.' % JOBS[job]['name']
+        said = '%s stopped. Press s to carry on later.' % JOBS[job]['name']
     except (OSError, ValueError):
-        return '%s isn\'t running.' % JOBS[job]['name']
+        pass
+    if job == 'code' and code_folder():                # the brain runs on its own: stop it too
+        subprocess.run(['bash', 'serve.sh', 'stop'], cwd=code_folder(), capture_output=True, timeout=60)
+        said = 'Phaethon Code\'s brain stopped: the GPU is free.'
+    return said
 
 
-def hf_upload(ui, token, repo):
-    """Every finished file to a private Hugging Face model repo, one at a time, saying how it's going."""
+def stop_all():
+    for j in ORDER:
+        if job_state(j)[0] in ('running', 'starting', 'ready'):
+            stop(j)
+    return 'Everything stopped. Start it again any time: training carries on from its last save.'
+
+
+def start_over(base=None):
+    """Stop the training, put what it made so far aside (out/old-TIME/), and start every model again."""
+    for j in TRAINING:
+        if job_state(j)[0] in ('running', 'starting'):
+            stop(j)
+    end = time.time() + 20
+    while time.time() < end and any(job_state(j)[0] in ('running', 'starting') for j in TRAINING):
+        time.sleep(0.5)
+    old = os.path.join(HERE, 'out', 'old-' + time.strftime('%Y%m%d-%H%M%S'))
+    moved = []
+    for j in TRAINING:
+        src = os.path.join(HERE, 'out', j)
+        if os.path.exists(src):
+            os.makedirs(old, exist_ok=True)
+            shutil.move(src, os.path.join(old, j))
+            moved.append(j)
+        for ext in ('.json', '.pid'):
+            try:
+                os.remove(os.path.join(HERE, S.ROOT, j + ext))
+            except OSError:
+                pass
+    said = ' '.join(start(j, base) for j in ORDER)
+    if moved:
+        said = 'Started over (the old run is in out/%s: delete it to free the disk). ' % os.path.basename(old) + said
+    return said
+
+
+def quiet_hf():
+    """Hugging Face's library, without its progress bars and messages (they'd draw over the studio)."""
+    os.environ['HF_HUB_DISABLE_PROGRESS_BARS'] = '1'
+    os.environ.setdefault('HF_HUB_VERBOSITY', 'error')
+    import huggingface_hub
     try:
-        from huggingface_hub import HfApi
-        api = HfApi(token=token)
+        from huggingface_hub.utils import disable_progress_bars
+        disable_progress_bars()
+        huggingface_hub.utils.logging.set_verbosity_error()
+    except Exception:
+        pass
+    return huggingface_hub
+
+
+def hf_token():
+    try:
+        return quiet_hf().get_token()
+    except Exception:
+        return None
+
+
+def keep_token(token):
+    """Remember the token for next time, the way `hf auth login` does (but without printing anything)."""
+    from huggingface_hub import constants
+    path = constants.HF_TOKEN_PATH
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w') as f:
+        f.write(token)
+    os.chmod(path, 0o600)
+
+
+def human(b):
+    for unit in ('B', 'KB', 'MB', 'GB'):
+        if b < 1024 or unit == 'GB':
+            return ('%.1f %s' % (b, unit)) if unit == 'GB' else '%d %s' % (b, unit)
+        b /= 1024
+
+
+def hf_upload(ui, token, repo, new_token=False):
+    """Every finished file to a private Hugging Face model repo, one at a time (skipping what's saved there already,
+    unchanged), shown in the studio as it goes."""
+    record = os.path.join(HERE, S.ROOT, 'uploaded.json')
+    files = [(loc, rem) for j in ORDER for loc, rem in JOBS[j]['files'] if os.path.exists(os.path.join(HERE, loc))]
+    up = {'repo': repo, 'files': [{'loc': loc, 'rem': rem, 'size': human(os.path.getsize(os.path.join(HERE, loc))),
+                                   'state': 'waiting'} for loc, rem in files], 'started': time.time()}
+    ui.upload = up
+    try:
+        hub = quiet_hf()
+        api = hub.HfApi(token=token)
+        me = api.whoami()['name']
+        if new_token:
+            keep_token(token)
         if '/' not in repo:
-            repo = '%s/%s' % (api.whoami()['name'], repo)
+            repo = '%s/%s' % (me, repo)
+        up['repo'] = repo
         api.create_repo(repo, private=True, exist_ok=True, repo_type='model')
-        files = [(loc, rem) for j in ORDER for loc, rem in JOBS[j]['files'] if os.path.exists(os.path.join(HERE, loc))]
-        for k, (loc, rem) in enumerate(files):
-            ui.say('Saving %s (%d of %d) to %s…' % (rem, k + 1, len(files), repo), SKY, sticky=True)
-            api.upload_file(path_or_fileobj=os.path.join(HERE, loc), path_in_repo=rem, repo_id=repo,
-                            commit_message='%s, from the training studio' % rem)
-        ui.say('✓ Saved %d files to huggingface.co/%s (private). You can terminate the pod now.' % (len(files), repo), GREEN, sticky=True)
+        try:
+            with open(record) as f:
+                saved = json.load(f).get(repo, {})
+        except (OSError, ValueError):
+            saved = {}
+        for f in up['files']:
+            path = os.path.join(HERE, f['loc'])
+            mark = [os.path.getsize(path), int(os.path.getmtime(path))]
+            if saved.get(f['rem']) == mark:
+                f['state'] = 'same'
+                continue
+            f['state'], f['t0'] = 'sending', time.time()
+            api.upload_file(path_or_fileobj=path, path_in_repo=f['rem'], repo_id=repo,
+                            commit_message='%s, from the training studio' % f['rem'])
+            f['state'], f['secs'] = 'done', time.time() - f['t0']
+            saved[f['rem']] = mark
+            try:
+                with open(record) as fh:
+                    every = json.load(fh)
+            except (OSError, ValueError):
+                every = {}
+            every[repo] = saved
+            with open(record, 'w') as fh:
+                json.dump(every, fh)
+        up['finished'] = True
+        ui.say('✓ Saved to huggingface.co/%s (private).' % repo, GREEN, sticky=True)
     except Exception as e:                       # a wrong token, no network...: say so, plainly
-        text = str(e).splitlines()[0][:160]
-        if '401' in text or '403' in text:
-            text = 'Hugging Face said no: the token needs to be a "Write" token.'
-        ui.say('✗ Couldn\'t save: %s' % text, RED, sticky=True)
+        for f in up['files']:
+            if f['state'] == 'sending':
+                f['state'] = 'failed'
+        text = (str(e).splitlines() or ['it stopped'])[0][:160]
+        if '401' in text or '403' in text or 'Invalid' in text or 'token' in text.lower():
+            text = 'Hugging Face said no to the token: it needs to be a "Write" token. Press u to try another.'
+            if new_token is False:
+                ui.forget_token = True
+        up['error'] = '✗ Couldn\'t save: %s' % text
     finally:
         ui.busy = False
 
 
 class UI:
-    def __init__(self, price=None, base=None):
+    def __init__(self, price=None, base=None, repo=None):
         self.sel, self.view, self.ask, self.msg = 0, 'main', None, None
         self.price, self.base, self.busy = price, base, False
+        self.repo = repo or 'hyperion-models'
+        self.menu, self.upload, self.forget_token = 0, None, False
+        self.term = sys.stdout
         self.gpu = Gpu()
         self.prev = []
 
@@ -528,10 +850,19 @@ class UI:
     def key(self, k):
         if self.ask:
             return self.typing(k)
+        if self.view == 'menu':
+            return self.menu_key(k)
+        if self.view == 'help':
+            self.view = 'main'
+            return None
         job = ORDER[self.sel]
         if k in ('q', '\x03'):
             return 'quit'
-        if k in ('1', '2', '3'):
+        if k == 'm':
+            self.view, self.menu = 'menu', 0
+        elif k == '?':
+            self.view = 'help'
+        elif k in tuple(str(n) for n in range(1, len(ORDER) + 1)):
             self.sel = min(int(k), len(ORDER)) - 1
         elif k in ('\x1b[C', '\t'):
             self.sel = (self.sel + 1) % len(ORDER)
@@ -542,7 +873,7 @@ class UI:
         elif k == 'a':
             self.say(' '.join(start(j, self.base) for j in ORDER), GREEN)
         elif k == 'x':
-            if job_state(job)[0] in ('running', 'starting'):
+            if job_state(job)[0] in ('running', 'starting', 'ready'):
                 self.ask = {'prompt': 'Stop %s? It can carry on later from its last save. (y / n)' % JOBS[job]['name'], 'text': '', 'then': 'stop', 'job': job, 'yn': True}
         elif k == 'l':
             self.view = 'main' if self.view == 'log' else 'log'
@@ -551,28 +882,86 @@ class UI:
         elif k == 'u':
             self.save()
 
+    def menu_key(self, k):
+        items = menu_items(self)
+        if k in ('\x1b', 'm', 'q'):
+            self.view = 'main'
+        elif k in ('\x1b[A', 'k'):
+            self.menu = (self.menu - 1) % len(items)
+        elif k in ('\x1b[B', 'j', '\t'):
+            self.menu = (self.menu + 1) % len(items)
+        elif k in ('\r', '\n', ' '):
+            self.view = 'main'
+            return self.choose(items[self.menu][0])
+        return None
+
+    def choose(self, what):
+        job = ORDER[self.sel]
+        if what == 'all':
+            self.say(' '.join(start(j, self.base) for j in ORDER), GREEN)
+        elif what == 'scratch':
+            self.ask = {'prompt': 'Train everything again from the start? What\'s running stops, and what\'s been made moves to out/old-… (y / n)',
+                        'text': '', 'then': 'scratch', 'yn': True}
+        elif what == 'start1':
+            self.say(start(job, self.base), GREEN)
+        elif what == 'stop1':
+            self.ask = {'prompt': 'Stop %s? (y / n)' % JOBS[job]['name'], 'text': '', 'then': 'stop', 'job': job, 'yn': True}
+        elif what == 'stopall':
+            self.ask = {'prompt': 'Stop everything? Training carries on from its last save next time. (y / n)', 'text': '', 'then': 'stopall', 'yn': True}
+        elif what == 'log':
+            self.view = 'log'
+        elif what == 'save':
+            self.save()
+        elif what == 'price':
+            self.ask = {'prompt': 'What the pod costs an hour, in dollars (RunPod shows it):', 'text': '', 'then': 'price'}
+        elif what == 'base':
+            self.base = None if self.base and '4B' in self.base else 'Qwen/Qwen3-4B'
+            self.keep()
+            self.say('Phaethon will start from %s.' % (self.base or 'Qwen/Qwen3-1.7B'), GREEN)
+        elif what == 'repo':
+            self.ask = {'prompt': 'The Hugging Face repo to save into (yours, private):', 'text': '', 'then': 'set_repo'}
+        elif what == 'help':
+            self.view = 'help'
+        elif what == 'quit':
+            return 'quit'
+        return None
+
+    def keep(self):
+        """The settings, for next time."""
+        try:
+            os.makedirs(os.path.join(HERE, S.ROOT), exist_ok=True)
+            with open(os.path.join(HERE, S.ROOT, 'studio.json'), 'w') as f:
+                json.dump({'price': self.price, 'base': self.base, 'repo': self.repo}, f)
+        except OSError:
+            pass
+
     def save(self):
         if self.busy:
             return
         if not any(os.path.exists(os.path.join(HERE, loc)) for j in ORDER for loc, _ in JOBS[j]['files']):
             return self.say('Nothing to save yet: the models appear as they finish.', AMBER)
-        token = None
-        try:
-            from huggingface_hub import get_token
-            token = get_token()
-        except Exception:
-            pass
+        token = None if self.forget_token else hf_token()
         if token:
-            self.ask = {'prompt': 'Save to which Hugging Face repo? (Enter: hyperion-models, private)', 'text': '', 'then': 'repo', 'token': token}
+            self.go_save(token, False)
         else:
             self.ask = {'prompt': 'Paste a Hugging Face "Write" token (huggingface.co → Settings → Access Tokens):', 'text': '', 'then': 'token', 'secret': True}
+
+    def go_save(self, token, new):
+        self.busy, self.forget_token = True, False
+        self.upload = None
+        threading.Thread(target=hf_upload, args=(self, token, self.repo, new), daemon=True).start()
 
     def typing(self, k):
         a = self.ask
         if a.get('yn'):
             self.ask = None
             if k.lower() == 'y':
-                self.say(stop(a['job']), AMBER)
+                if a['then'] == 'stop':
+                    self.say(stop(a['job']), AMBER)
+                elif a['then'] == 'stopall':
+                    self.say(stop_all(), AMBER)
+                elif a['then'] == 'scratch':
+                    self.say(start_over(self.base), GREEN, sticky=True)
             return
         if k == '\x1b':
             self.ask = None
@@ -582,15 +971,18 @@ class UI:
             self.ask = None
             if a['then'] == 'token':
                 token = a['text'].strip()
+                if token:
+                    self.go_save(token, True)
+            elif a['then'] == 'price':
                 try:
-                    from huggingface_hub import login
-                    login(token=token, add_to_git_credential=False)
-                except Exception:
-                    pass
-                self.ask = {'prompt': 'Save to which Hugging Face repo? (Enter: hyperion-models, private)', 'text': '', 'then': 'repo', 'token': token}
-            elif a['then'] == 'repo':
-                self.busy = True
-                threading.Thread(target=hf_upload, args=(self, a['token'], a['text'].strip() or 'hyperion-models'), daemon=True).start()
+                    self.price = float(a['text'].strip().lstrip('$'))
+                    self.keep()
+                except ValueError:
+                    self.say('That isn\'t a number: the price stays as it was.', AMBER)
+            elif a['then'] == 'set_repo':
+                if a['text'].strip():
+                    self.repo = a['text'].strip()
+                    self.keep()
         elif k.isprintable():
             a['text'] += k
 
@@ -602,8 +994,8 @@ class UI:
             if i >= len(self.prev) or self.prev[i] != line:
                 out.append('\x1b[%d;1H%s' % (i + 1, line))
         self.prev = lines
-        sys.stdout.write(''.join(out))
-        sys.stdout.flush()
+        self.term.write(''.join(out))
+        self.term.flush()
 
 
 def read_key(fd, wait):
@@ -628,18 +1020,29 @@ def main(argv=None):
         pass
     price = args.price if args.price is not None else saved.get('price')
     base = args.base or saved.get('base')
+    ui = UI(price, base, saved.get('repo'))
     os.makedirs(S.ROOT, exist_ok=True)
-    json.dump({'price': price, 'base': base}, open(keep, 'w'))
+    ui.keep()
     if not sys.stdin.isatty():
-        c = render(UI(price, base), 110, 34)
+        c = render(ui, 110, 34)
         print('\n'.join(c.text_lines()))
         return
     import termios
     import tty
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
-    ui = UI(price, base)
-    sys.stdout.write('\x1b[?1049h\x1b[?25l\x1b[2J')
+    # The studio draws on the terminal through its own handle; anything else that prints (a library's progress
+    # bar, a warning) goes to logs/studio.log instead of over the screen.
+    os.makedirs(os.path.join(HERE, 'logs'), exist_ok=True)
+    term = os.fdopen(os.dup(1), 'w', encoding='utf-8', errors='replace')
+    saved_fds = (os.dup(1), os.dup(2))
+    side = os.open(os.path.join(HERE, 'logs', 'studio.log'), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.dup2(side, 1)
+    os.dup2(side, 2)
+    ui.term = term
+    term.write('\x1b[?1049h\x1b[?25l\x1b[2J')
     signal.signal(signal.SIGWINCH, lambda *a: setattr(ui, 'prev', []))
     try:
         tty.setcbreak(fd)
@@ -650,8 +1053,12 @@ def main(argv=None):
                 break
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
-        sys.stdout.write('\x1b[0m\x1b[2J\x1b[?25h\x1b[?1049l')
+        term.write('\x1b[0m\x1b[2J\x1b[?25h\x1b[?1049l')
+        term.flush()
         sys.stdout.flush()
+        sys.stderr.flush()
+        os.dup2(saved_fds[0], 1)
+        os.dup2(saved_fds[1], 2)
     print('The studio is closed. Training carries on; open it again with: python3 studio.py')
 
 

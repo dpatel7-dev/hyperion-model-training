@@ -20,6 +20,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
+from common.status import HERMES_STAGES, Status  # noqa: E402
 
 repo('hermes')
 import hyperion_engine  # noqa: E402
@@ -65,7 +66,9 @@ def check(pilot, eng, skill, n=128):
     return float(env.result().mean()), env.report()
 
 
-def train(skill, args):
+def train(skill, args, status=None, last=True):
+    status = status or Status('hermes', HERMES_STAGES)
+    status.stage(skill, total=args.generations, unit='generations')
     like = json.load(open(args.like)) if args.like else {}
     skills.set_like(like)
     eng = hyperion_engine.Engine('numpy')
@@ -81,13 +84,17 @@ def train(skill, args):
     if args.resume and os.path.exists(out + '.es.npz'):
         es.load_state(np.load(out + '.es.npz'))
     rule = run(skill, SKILLS[skill].rule, n=128, seed=10 ** 6)
+    status.update(about='%s · %d CPU cores' % (skill, args.workers), step=start, step0=start, force=True)
     print('Hermes, %s: the ordinary rule scores %.1f (%s)' % (skill, rule.result().mean(), ', '.join('%s %.2f' % kv for kv in rule.report().items())), flush=True)
     t0 = time.time()
     with mp.Pool(args.workers, initializer=_init, initargs=(skill, like)) as pool:
         for g in range(start, args.generations):
             crowd = es.generation_on(pool, args.worlds, args.seed * 100003 + g)
+            status.update(step=g + 1)
             if (g + 1) % args.every == 0 or g + 1 == args.generations:
                 score, rep = check(pilot, eng, skill)
+                status.metric(skill, score - float(rule.result().mean()),
+                              '%.1f vs the rule\'s %.1f' % (score, rule.result().mean()))
                 print('generation %5d  crowd %7.1f  pilot %7.1f  %s  (%.0f min)' % (
                     g + 1, crowd, score, ', '.join('%s %.2f' % kv for kv in rep.items()), (time.time() - t0) / 60), flush=True)
                 extra = {'generation': g + 1, 'best': max(best, score), 'backend': 'numpy (hyperion-model-training)',
@@ -97,6 +104,11 @@ def train(skill, args):
                     pilot.save(out, extra)
                     np.savez(out + '.es.npz', **es.state())
     print('saved %s (best %.1f; the rule %.1f)' % (out, best, rule.result().mean()), flush=True)
+    summary = '%s %.1f (the rule %.1f)' % (skill, best, rule.result().mean())
+    before = status.s.get('summary') or ''
+    if before and not before.startswith(skill):
+        summary = before + ' · ' + summary
+    status.done(summary, last=last)
 
 
 def main(argv=None):
@@ -112,11 +124,18 @@ def main(argv=None):
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
     ap.add_argument('--out', default='out/hermes')
     ap.add_argument('--resume', action='store_true')
+    ap.add_argument('--then', action='store_true', help=argparse.SUPPRESS)       # (more steps follow: all.py)
     ap.add_argument('--seed', type=int, default=0)
     args = ap.parse_args(argv)
     os.makedirs(args.out, exist_ok=True)
-    for skill in (('home', 'battery', 'robot', 'sorting', 'lander') if args.skill == 'all' else (args.skill,)):
-        train(skill, args)
+    todo = HERMES_STAGES if args.skill == 'all' else [args.skill]
+    status = Status('hermes', HERMES_STAGES)
+    try:
+        for k, skill in enumerate(todo):
+            train(skill, args, status, last=k == len(todo) - 1 and not args.then)
+    except Exception as e:
+        status.failed('%s: %s' % (type(e).__name__, e))
+        raise
 
 
 if __name__ == '__main__':

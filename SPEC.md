@@ -59,5 +59,31 @@ strategies), with the crowd's evaluations spread over a process pool.
 | Checked | | every 25 generations, 128 maps | every 10 generations, 64 days, against the plain rule |
 | Out | `out/hermes/hermes-SKILL.npz` (+ `.es.npz`) | `out/orion/orion.npz` (+ `.es.npz`) | `out/orion/crew.npz` (+ `.es.npz`) |
 
-In the studio, Orion's `all.py` runs routes and then crews, on all the pod's cores but 6 (left for Kepler's and
-Phaethon's helper processes).
+In the studio, Orion's `all.py` runs routes and then crews, and Hermes's `all.py` runs home, battery, robot,
+sorting and lander in turn (each `--resume`, so a stop carries on). Each gets half of the pod's cores but 6 (the 6
+are left for Kepler's and Phaethon's helper processes). Measured on 2 cores, a generation takes about 3 s for
+the robot, 0.9 s for home and less for the others: 600 generations of all five is about an hour on 5 cores.
+
+## Phaethon Code's brain (`tools/code_brain.py`)
+
+Not trained. When started (from the studio, or by hand) it waits while Kepler or Phaethon is training (their
+status says running and their process is alive) or while more than 4 GB of GPU memory is in use, checking every
+20 s. Then it runs Phaethon Code's `serve.sh`, which installs vLLM (once, into `/workspace/vllm-env`), downloads
+Qwen3.8-27B (bf16 on an A100, about 58 GB; FP8 on an H100 or newer, about 32 GB, into `/workspace/hf`) and
+serves it on 127.0.0.1:8000, then says it's ready. The card shows ready while the brain's process
+(`Phaetheon-Code/logs/brain.pid`) is alive; stopping it runs `serve.sh stop`. It needs about 75 GB of free disk.
+
+## The studio
+
+Cards for Kepler, Phaethon, Orion, Hermes and Phaethon Code (3 across from 120 columns, 2 from 80, else 1; 11
+rows tall, 10 when that leaves room for the log). The menu (m): start everything, start everything from scratch
+(stops the training, moves `out/kepler`, `out/phaethon`, `out/orion` and `out/hermes` to `out/old-TIME/`,
+forgets their status, starts everything), start or stop the chosen one, stop everything, its log, save, and
+the settings kept in `out/status/studio.json` (the price an hour, Phaethon's base: Qwen3-1.7B or Qwen3-4B, the
+Hugging Face repo). While it's open, the studio draws through its own copy of the terminal, and anything else
+that would print (a library's progress bars or warnings) goes to `logs/studio.log`.
+
+Saving (u): Hugging Face's progress bars and messages are switched off, and the saving runs in the background,
+file by file, shown in a box in the studio. The token is checked (`whoami`) before it's kept, in Hugging Face's
+usual place (mode 600). A file whose size and time haven't changed since it was last saved to that repo
+(`out/status/uploaded.json`) is skipped.

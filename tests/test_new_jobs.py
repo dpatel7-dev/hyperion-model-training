@@ -1,6 +1,7 @@
 """Kepler's and Orion's steps (common/steps.py), Kepler's trading base, Orion's crews, and the studio with three
 cards. The trading base and crews need the newer Kepler and Orion next to this folder; without them those
 two tests are skipped."""
+import json
 import os
 import subprocess
 import sys
@@ -96,7 +97,7 @@ class TestStudio(unittest.TestCase):
         S.ROOT = self.old
         self.d.cleanup()
 
-    def test_three_cards(self):
+    def test_five_cards(self):
         o = S.Status('orion', S.ORION_STAGES, root=S.ROOT)
         o.stage('routes', total=600, unit='generations')
         o.stage_done()
@@ -108,20 +109,204 @@ class TestStudio(unittest.TestCase):
             lines = studio.render(ui, w, h).text_lines()
             self.assertEqual((len(lines), {len(x) for x in lines}), (h, {w}))
         text = '\n'.join(studio.render(ui, 130, 40).text_lines())
-        for name in ('Kepler', 'Phaethon', 'Orion', '120 of 300 generations', 'its trading'):
+        for name in ('Kepler', 'Phaethon', 'Orion', 'Hermes', 'Phaethon Code', '120 of 300 generations', 'its trading'):
             self.assertIn(name, text)
 
-    def test_choosing_among_three(self):
+    def test_choosing_among_five(self):
         ui = studio.UI()
         ui.key('3')
         self.assertEqual(ui.sel, 2)
+        ui.key('5')
+        self.assertEqual(ui.sel, 4)
         ui.key('\x1b[C')
         self.assertEqual(ui.sel, 0)
         ui.key('\x1b[D')
-        self.assertEqual(ui.sel, 2)
+        self.assertEqual(ui.sel, 4)
+        ui.key('3')
         ui.key('l')
         self.assertIn('Orion', '\n'.join(studio.render(ui, 100, 30).text_lines()))
 
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FakeHub:
+    """Just enough of huggingface_hub for the studio's saving, with no network."""
+
+    def __init__(self, folder, good=True):
+        import types
+        self.sent, self.good = [], good
+        hub = self
+
+        class Api:
+            def __init__(self, token=None):
+                self.token = token
+
+            def whoami(self):
+                if not hub.good:
+                    raise Exception('401 Client Error: Unauthorized (Invalid credentials)')
+                return {'name': 'dpateldev7'}
+
+            def create_repo(self, repo, **kw):
+                hub.repo = repo
+
+            def upload_file(self, path_or_fileobj, path_in_repo, repo_id, commit_message):
+                hub.sent.append(path_in_repo)
+
+        self.module = types.ModuleType('huggingface_hub')
+        self.module.HfApi = Api
+        self.module.get_token = lambda: None
+        self.module.constants = types.SimpleNamespace(HF_TOKEN_PATH=os.path.join(folder, 'hf', 'token'))
+        sys.modules['huggingface_hub'] = self.module
+        sys.modules['huggingface_hub.constants'] = self.module.constants
+
+
+class TestStudioMore(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.old = (S.ROOT, studio.HERE, sys.modules.get('huggingface_hub'), sys.modules.get('huggingface_hub.constants'))
+        studio.HERE = self.d.name
+        S.ROOT = os.path.join(self.d.name, 'out', 'status')
+        os.makedirs(S.ROOT)
+
+    def tearDown(self):
+        S.ROOT, studio.HERE = self.old[0], self.old[1]
+        for name, mod in (('huggingface_hub', self.old[2]), ('huggingface_hub.constants', self.old[3])):
+            if mod is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = mod
+        self.d.cleanup()
+
+    def made(self, rel, text='x'):
+        p = os.path.join(self.d.name, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        write(p, text)
+        return p
+
+    def test_the_menu_and_settings(self):
+        ui = studio.UI()
+        ui.key('m')
+        self.assertEqual(ui.view, 'menu')
+        self.assertIn('Start everything from scratch', '\n'.join(studio.render(ui, 120, 40).text_lines()))
+        labels = [x[0] for x in studio.menu_items(ui)]
+        for _ in range(labels.index('price')):
+            ui.key('\x1b[B')
+        ui.key('\r')
+        for ch in '2.19\r':
+            ui.key(ch)
+        self.assertEqual(ui.price, 2.19)
+        with open(os.path.join(S.ROOT, 'studio.json')) as f:
+            self.assertEqual(json.load(f)['price'], 2.19)
+        self.assertEqual(ui.choose('base'), None)
+        self.assertIn('4B', ui.base)
+        ui.choose('help')
+        self.assertIn('The keys', '\n'.join(studio.render(ui, 120, 40).text_lines()))
+        ui.key('z')
+        self.assertEqual(ui.view, 'main')
+        self.assertEqual(ui.choose('quit'), 'quit')
+        ui.key('m')
+        ui.key('\x1b')
+        self.assertEqual(ui.view, 'main')
+
+    def test_saving_shows_in_the_studio_and_skips_what_is_saved(self):
+        self.made('out/kepler/kepler.hyp.npz')
+        self.made('out/hermes/hermes-home.npz')
+        hub = FakeHub(self.d.name)
+        ui = studio.UI()
+        studio.hf_upload(ui, 'hf_good', 'hyperion-models', new_token=True)
+        self.assertEqual(sorted(hub.sent), ['hermes/hermes-home.npz', 'kepler/kepler.hyp.npz'])
+        self.assertEqual(hub.repo, 'dpateldev7/hyperion-models')
+        self.assertTrue(ui.upload['finished'])
+        self.assertTrue(os.path.exists(hub.module.constants.HF_TOKEN_PATH))      # remembered, quietly
+        text = '\n'.join(studio.render(ui, 120, 50).text_lines())
+        self.assertIn('Saving to Hugging Face · dpateldev7/hyperion-models', text)
+        self.assertIn('✓ all saved', text)
+        hub.sent.clear()
+        studio.hf_upload(ui, 'hf_good', 'hyperion-models')
+        self.assertEqual(hub.sent, [])                                            # nothing changed: nothing sent
+        self.assertEqual({f['state'] for f in ui.upload['files']}, {'same'})
+
+    def test_a_bad_token_is_said_plainly(self):
+        self.made('out/kepler/kepler.hyp.npz')
+        FakeHub(self.d.name, good=False)
+        ui = studio.UI()
+        studio.hf_upload(ui, 'hf_bad', 'hyperion-models', new_token=True)
+        self.assertIn('Write', ui.upload['error'])
+        self.assertFalse(os.path.exists(os.path.join(self.d.name, 'hf', 'token')))
+
+    def test_starting_over_puts_the_old_run_aside(self):
+        self.made('out/kepler/last.pt')
+        self.made('out/orion/orion.npz')
+        write(os.path.join(S.ROOT, 'kepler.json'), '{"state": "done"}')
+        started = []
+        real = studio.start
+        studio.start = lambda job, base=None: started.append(job) or ''
+        try:
+            said = studio.start_over()
+        finally:
+            studio.start = real
+        self.assertEqual(started, studio.ORDER)
+        old = [x for x in os.listdir(os.path.join(self.d.name, 'out')) if x.startswith('old-')]
+        self.assertEqual(len(old), 1)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.d.name, 'out', old[0]))), ['kepler', 'orion'])
+        self.assertFalse(os.path.exists(os.path.join(S.ROOT, 'kepler.json')))
+        self.assertIn(old[0], said)
+
+
+class TestCodeBrain(unittest.TestCase):
+    def test_it_waits_for_the_gpu_then_starts_the_brain(self):
+        with tempfile.TemporaryDirectory() as d:
+            code = os.path.join(d, 'Phaetheon-Code')
+            os.makedirs(os.path.join(code, 'phaethon_code'))
+            write(os.path.join(code, 'serve.sh'),
+                  'mkdir -p logs\nif [ "$1" = stop ]; then kill $(cat logs/brain.pid); echo stopped; exit 0; fi\n'
+                  'setsid nohup sleep 60 > /dev/null 2>&1 < /dev/null & echo $! > logs/brain.pid\n'
+                  'echo "The brain is ready (port 8000)."\n')
+            status = os.path.join(d, 'status')
+            os.makedirs(status)
+            env = dict(os.environ, HYPERION_STATUS=status, HYPERION_CODE=code, PATH='/usr/bin:/bin')
+            got = subprocess.run([sys.executable, 'tools/code_brain.py'], cwd=HERE, env=env, capture_output=True,
+                                 text=True, timeout=120)
+            self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+            st = S.read('code', status)
+            self.assertEqual((st['state'], st['stage']), ('done', 'ready'))
+            self.assertIn('coder.py --check', st['summary'])
+            with open(os.path.join(code, 'logs', 'brain.pid')) as f:
+                pid = int(f.read())
+            self.assertTrue(studio.alive(pid))
+            subprocess.run([sys.executable, 'tools/code_brain.py', '--stop'], cwd=HERE, env=env, capture_output=True, timeout=60)
+            for _ in range(20):
+                if not studio.alive(pid):
+                    break
+                time.sleep(0.25)
+            self.assertFalse(studio.alive(pid))
+
+    def test_training_on_the_gpu_keeps_it_waiting(self):
+        sys.path.insert(0, os.path.join(HERE, 'tools'))
+        import code_brain
+        with tempfile.TemporaryDirectory() as d:
+            old = S.ROOT
+            S.ROOT = d
+            try:
+                k = S.Status('kepler', S.KEPLER_STAGES, root=d, fresh=True)
+                k.stage('learning', total=10, unit='steps')
+                self.assertEqual(code_brain.training(), ['kepler'])
+                k.done('ok')
+                self.assertEqual(code_brain.training(), [])
+            finally:
+                S.ROOT = old
+
+
+class TestHermes(unittest.TestCase):
+    @unittest.skipUnless(has('hermes', 'hermes/skills.py'), 'needs Hermes next to this folder')
+    def test_a_skill_reports_how_it_goes(self):
+        with tempfile.TemporaryDirectory() as d:
+            got = run('train_hermes/train_es.py', '--skill', 'lander', '--generations', '2', '--worlds', '2', '--pairs', '2',
+                      '--workers', '1', '--every', '1', '--out', d, status=os.path.join(d, 'status'))
+            self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+            self.assertTrue(os.path.exists(os.path.join(d, 'hermes-lander.npz')))
+            st = S.read('hermes', os.path.join(d, 'status'))
+            self.assertEqual((st['state'], st['stage']), ('done', 'lander'))
+            self.assertIn('lander', st['summary'])
