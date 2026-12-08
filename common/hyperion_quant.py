@@ -26,7 +26,51 @@ def q_cols(w):
     return _q(w, -2)
 
 
+FAST = False          # set_fast(True): the same multiply, on the GPU's bfloat16 tensor cores (Nyx's Kepler)
+
+
+def set_fast(on=True):
+    global FAST
+    FAST = bool(on)
+
+
+def _int8(x, dim):
+    s = x.detach().abs().amax(dim=dim, keepdim=True) / 127.0
+    s = torch.where(s > 0, s, torch.ones_like(s))
+    return torch.clamp(torch.round(x.detach() / s), -127, 127), s
+
+
+class _FastQMM(torch.autograd.Function):
+    """q_rows(x) @ q_cols(w), with the int8 values themselves multiplied in bfloat16 (they fit exactly: bfloat16
+    holds every whole number up to 256), added up in float32, then scaled. Gradients go straight through the
+    rounding, as in the slow way, and are worked out in bfloat16 (as mixed-precision training does)."""
+
+    @staticmethod
+    def forward(ctx, x, w):
+        xi, sx = _int8(x, -1)
+        wi, sw = _int8(w, -2)
+        xb, wb = xi.to(torch.bfloat16), wi.to(torch.bfloat16)
+        ctx.save_for_backward(xb, sx, wb, sw)
+        ctx.w2d = w.dim() == 2
+        return torch.matmul(xb, wb).float() * sx * sw
+
+    @staticmethod
+    def backward(ctx, g):
+        xb, sx, wb, sw = ctx.saved_tensors
+        gb = g.to(torch.bfloat16)
+        wq = (wb.float() * sw).to(torch.bfloat16)
+        xq = (xb.float() * sx).to(torch.bfloat16)
+        gx = torch.matmul(gb, wq.transpose(-1, -2)).float()
+        if ctx.w2d:
+            gw = torch.matmul(xq.reshape(-1, xq.shape[-1]).t(), gb.reshape(-1, gb.shape[-1])).float()
+        else:
+            gw = torch.matmul(xq.transpose(-1, -2), gb).float()
+        return gx, gw
+
+
 def qmm(x, w):
+    if FAST:
+        return _FastQMM.apply(x, w)
     return q_rows(x) @ q_cols(w)
 
 

@@ -2,14 +2,15 @@
 """Hyperion's training studio: start, watch and save Kepler, Phaethon, Orion and Hermes, and start Phaethon Code's
 brain, all on one screen.
 
-    python3 studio.py                  # open it
+    python3 studio.py                  # open it (Primal, the first line)
+    python3 studio.py --line nyx       # the Nyx line: bigger models, on an H200
     python3 studio.py --price 2.19     # what the pod costs an hour, so it can show what you've spent so far
 
 Keys:  m  menu    ← →  choose    s  start (or carry on)    a  start all    x  stop    l  its log
        u  save the finished models to Hugging Face (private)    q  close the studio (training keeps going)
 
 Training runs on its own, in the background: close the studio (or the browser) and it carries on; open the
-studio again to see where it's got to. Logs are in logs/, the models in out/.
+studio again to see where it's got to. Logs are in logs/, the models in out/ (Nyx's in out-nyx/).
 """
 import argparse
 import json
@@ -25,34 +26,87 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+
+
+def _line_asked(argv):
+    for i, a in enumerate(argv):
+        if a == '--line' and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith('--line='):
+            return a.split('=', 1)[1]
+    return None
+
+
+if __name__ == '__main__' and _line_asked(sys.argv[1:]):
+    os.environ['HYPERION_LINE'] = _line_asked(sys.argv[1:]).strip().lower()     # (everything it starts follows)
+from common import lines  # noqa: E402
 from common import status as S  # noqa: E402
 
 # ── colours ────────────────────────────────────────────────────────────────────────────────────────
 PAPER, CARD, INK, DIM, FAINT, TRACK = '#14151c', '#1d1f2a', '#ececf3', '#9497ab', '#5d6075', '#2c2f3d'
 COPPER, AMBER, MINT, SKY, RED, GREEN = '#f08a3c', '#f2c14e', '#3fc9a0', '#4ab6f0', '#ff6b6b', '#4fd18b'
+LINE = lines.get()
+NYX = lines.current() != 'primal'
+LOGS = 'logs/' if not NYX else 'logs/%s-' % lines.current()
+LEARNS_CODE = bool(LINE['code'].get('learn'))
+
+
+def _o(job, name):
+    return os.path.join(lines.out(job), name)
+
+
 JOBS = {
-    'kepler': {'name': 'Kepler', 'color': '#8c8cff', 'for': 'numbers you can trust, and a quant', 'log': 'logs/kepler.log',
-               'files': [('out/kepler/kepler.hyp.npz', 'kepler/kepler.hyp.npz'),
-                         ('out/kepler/trader-base.npz', 'kepler/trader-base.npz'),
-                         ('out/kepler/trader-base-short.npz', 'kepler/trader-base-short.npz')]},
-    'phaethon': {'name': 'Phaethon', 'color': '#f2709a', 'for': 'the one you talk to', 'log': 'logs/phaethon.log',
-                 'files': [('out/phaethon/phaethon.hyp.npz', 'phaethon/phaethon.hyp.npz'), ('out/phaethon/tokenizer.json', 'phaethon/tokenizer.json'),
-                           ('out/phaethon/verifier.npz', 'phaethon/verifier.npz'), ('out/phaethon/report.json', 'phaethon/report.json'),
-                           ('out/phaethon/lora.pt', 'phaethon/lora.pt')]},
-    'orion': {'name': 'Orion', 'color': '#5fd3c6', 'for': 'plans: deliveries, and crews\' jobs', 'log': 'logs/orion.log',
-              'files': [('out/orion/orion.npz', 'orion/orion.npz'), ('out/orion/crew.npz', 'orion/crew.npz')]},
-    'hermes': {'name': 'Hermes', 'color': '#ffb36b', 'for': 'quick decisions: home, battery, robots', 'log': 'logs/hermes.log',
-               'files': [('out/hermes/hermes-%s.npz' % k, 'hermes/hermes-%s.npz' % k) for k in S.HERMES_STAGES]},
-    'code': {'name': 'Phaethon Code', 'color': '#c3e88d', 'for': 'the coder: not trained, downloaded', 'log': 'logs/code.log',
-             'files': []},
+    'kepler': {'name': lines.name('kepler'), 'color': '#8c8cff', 'for': lines.ABOUT['kepler']['for'], 'log': LOGS + 'kepler.log',
+               'files': [(_o('kepler', 'kepler.hyp.npz'), 'kepler/kepler.hyp.npz'),
+                         (_o('kepler', 'trader-base.npz'), 'kepler/trader-base.npz'),
+                         (_o('kepler', 'trader-base-short.npz'), 'kepler/trader-base-short.npz')]},
+    'phaethon': {'name': lines.name('phaethon'), 'color': '#f2709a', 'for': lines.ABOUT['phaethon']['for'], 'log': LOGS + 'phaethon.log',
+                 'files': [(_o('phaethon', 'phaethon.hyp.npz'), 'phaethon/phaethon.hyp.npz'), (_o('phaethon', 'tokenizer.json'), 'phaethon/tokenizer.json'),
+                           (_o('phaethon', 'verifier.npz'), 'phaethon/verifier.npz'), (_o('phaethon', 'report.json'), 'phaethon/report.json'),
+                           (_o('phaethon', 'lora.pt'), 'phaethon/lora.pt')],
+                 # Nyx: its Hugging Face copy, in a repo of its own (vLLM serves it from there, on RunPod's API)
+                 'folders': [(_o('phaethon', 'hf'), '', 'phaethon')] if LINE['phaethon'].get('hf_copy') else []},
+    'orion': {'name': lines.name('orion'), 'color': '#5fd3c6', 'for': lines.ABOUT['orion']['for'], 'log': LOGS + 'orion.log',
+              'files': [(_o('orion', 'orion.npz'), 'orion/orion.npz'), (_o('orion', 'crew.npz'), 'orion/crew.npz')]},
+    'hermes': {'name': lines.name('hermes'), 'color': '#ffb36b', 'for': lines.ABOUT['hermes']['for'], 'log': LOGS + 'hermes.log',
+               'files': [(_o('hermes', 'hermes-%s.npz' % k), 'hermes/hermes-%s.npz' % k) for k in S.HERMES_STAGES]},
+    'code': {'name': lines.name('code'), 'color': '#c3e88d', 'log': LOGS + 'code.log',
+             'for': 'the coder: learns from its own passed fixes' if LEARNS_CODE else 'the coder: not trained, downloaded',
+             'files': [(_o('code', 'practice.jsonl'), 'code/practice.jsonl')] if LEARNS_CODE else [],
+             'folders': [(_o('code', 'lora'), '', 'code')] if LEARNS_CODE else []},
 }
 ORDER = ['kepler', 'phaethon', 'orion', 'hermes', 'code']
 TRAINING = ['kepler', 'phaethon', 'orion', 'hermes']
-HINT = {'kepler': 'About 2-3 hours on this GPU, then a couple of minutes for its trading base.',
-        'phaethon': 'About 4-5 hours, in five steps.',
-        'orion': 'About an hour, on the CPU\'s cores: it runs alongside the others.',
-        'hermes': 'About an hour for its five skills, on the CPU\'s cores: it runs alongside the others.',
-        'code': 'Not trained: its 58 GB brain is downloaded and started once the GPU is free.'}
+SAVED = TRAINING + (['code'] if LEARNS_CODE else [])          # the models that make files to save
+if NYX:
+    HINT = {'kepler': 'About 3 hours on this GPU (bfloat16), then about half an hour for its trading base.',
+            'phaethon': 'About 7-8 hours: its teacher answers first, then it learns (Qwen3-8B), then its checks.',
+            'orion': 'About 4-5 hours on the CPU\'s cores (company-sized days too): it runs alongside the others.',
+            'hermes': 'About 7 hours for its seven skills (cars and buildings are new), on wider worlds, on the CPU\'s cores.',
+            'code': 'Practises on 974 tasks, then learns from the fixes that passed: about 4 hours, once Phaethon is done.'}
+else:
+    HINT = {'kepler': 'About 2-3 hours on this GPU, then a couple of minutes for its trading base.',
+            'phaethon': 'About 4-5 hours, in five steps.',
+            'orion': 'About an hour, on the CPU\'s cores: it runs alongside the others.',
+            'hermes': 'About an hour for its five skills, on the CPU\'s cores: it runs alongside the others.',
+            'code': 'Not trained: its 58 GB brain is downloaded and started once the GPU is free.'}
+
+
+def files_of(job):
+    """(local path, path in the repo, which repo: None for the line's own) of each of a model's files there is now."""
+    out = []
+    for t in JOBS[job]['files']:
+        if os.path.exists(os.path.join(HERE, t[0])):
+            out.append((t[0], t[1], t[2] if len(t) > 2 else None))
+    for folder, prefix, which in JOBS[job].get('folders', []):
+        d = os.path.join(HERE, folder)
+        for root, _, names in sorted(os.walk(d)) if os.path.isdir(d) else []:
+            for n in sorted(names):
+                p = os.path.join(root, n)
+                out.append((os.path.relpath(p, HERE), prefix + os.path.relpath(p, d).replace(os.sep, '/'), LINE['hf'].get(which)))
+    return out
+
+
 CODE_DISK_GB = 75
 
 
@@ -409,8 +463,10 @@ def draw_main(c, ui):
     c.put(2, 1, '▗▄▖', COPPER)
     c.put(2, 2, '▝▀▘', AMBER)
     xx = c.put(6, 1, 'hyperion', COPPER, bold=True)
-    c.put(xx + 1, 1, '· model training studio', INK)
-    c.put(6, 2, 'Kepler, Phaethon, Orion and Hermes, trained the way the chip computes (int8) · and Phaethon Code', DIM)
+    xx = c.put(xx + 1, 1, '· model training studio ·', INK)
+    c.put(xx + 1, 1, LINE['name'], '#b9a3ff' if NYX else MINT, bold=True)
+    c.put(6, 2, ('Kepler, Phaethon, Orion, Hermes and Phaethon Code, %s: bigger, and trained longer' % LINE['name']) if NYX else
+          'Kepler, Phaethon, Orion and Hermes, trained the way the chip computes (int8) · and Phaethon Code', DIM)
     g = ui.gpu.info
     starts = [st.get('started') for st in (S.read(j) for j in ORDER) if st and st.get('started')]
     right = []
@@ -461,11 +517,11 @@ def draw_main(c, ui):
     free_gb = disk_free_gb()
     x = c.put(x, yy + 1, '%.0f GB free' % free_gb, GREEN if free_gb > 10 else RED, bold=True)
     c.limit = w - 4
-    c.put(x + 3, yy + 1, 'logs in logs/ · models in out/ · close the studio any time: training carries on', FAINT)
+    c.put(x + 3, yy + 1, 'logs in logs/ · models in %s/ · close the studio any time: training carries on' % lines.out(), FAINT)
     c.limit = None
     y += 5
     # ready to save, or saving
-    ready = [(loc, rem) for j in ORDER for loc, rem in JOBS[j]['files'] if os.path.exists(os.path.join(HERE, loc))]
+    ready = [(t[0], t[1]) for j in ORDER for t in files_of(j)]
     auto = saver_state() if ui.autosave else None
     if ui.upload and y + 4 < h - 2:
         y = draw_upload(c, ui, y)
@@ -681,23 +737,23 @@ def start(job, base=None):
         return '%s is already going.' % JOBS[job]['name']
     if job == 'kepler':
         cmd = [sys.executable, '-u', 'train_kepler/all.py']
-        again = os.path.exists(os.path.join(HERE, 'out/kepler/last.pt'))
+        again = os.path.exists(os.path.join(HERE, _o('kepler', 'last.pt')))
     elif job == 'orion':
         cmd = [sys.executable, '-u', 'train_orion/all.py']
-        again = os.path.exists(os.path.join(HERE, 'out/orion/orion.npz'))
+        again = os.path.exists(os.path.join(HERE, _o('orion', 'orion.npz')))
     elif job == 'hermes':
         cmd = [sys.executable, '-u', 'train_hermes/all.py']
-        again = os.path.exists(os.path.join(HERE, 'out/hermes'))
+        again = os.path.exists(os.path.join(HERE, lines.out('hermes')))
     elif job == 'code':
         if state == 'ready':
             return 'Phaethon Code\'s brain is already running.'
         if code_folder() is None:
             return 'Phaethon Code isn\'t here: run bash setup.sh (it gets it).'
-        cmd = [sys.executable, '-u', 'tools/code_brain.py']
-        again = False
+        cmd = [sys.executable, '-u', 'train_code/all.py' if LEARNS_CODE else 'tools/code_brain.py']
+        again = LEARNS_CODE and os.path.exists(os.path.join(HERE, _o('code', 'practice.jsonl')))
     else:
         cmd = [sys.executable, '-u', 'train_phaethon/all.py'] + (['--base', base] if base else [])
-        again = os.path.exists(os.path.join(HERE, 'out/phaethon/lora.pt'))
+        again = os.path.exists(os.path.join(HERE, _o('phaethon', 'lora.pt')))
     os.makedirs(os.path.join(HERE, 'logs'), exist_ok=True)
     os.makedirs(os.path.join(HERE, S.ROOT), exist_ok=True)
     log = open(os.path.join(HERE, JOBS[job]['log']), 'a')
@@ -782,10 +838,10 @@ def start_over(base=None):
     end = time.time() + 20
     while time.time() < end and any(job_state(j)[0] in ('running', 'starting') for j in TRAINING):
         time.sleep(0.5)
-    old = os.path.join(HERE, 'out', 'old-' + time.strftime('%Y%m%d-%H%M%S'))
+    old = os.path.join(HERE, lines.out(), 'old-' + time.strftime('%Y%m%d-%H%M%S'))
     moved = []
-    for j in TRAINING:
-        src = os.path.join(HERE, 'out', j)
+    for j in SAVED:
+        src = os.path.join(HERE, lines.out(j))
         if os.path.exists(src):
             os.makedirs(old, exist_ok=True)
             shutil.move(src, os.path.join(old, j))
@@ -797,7 +853,7 @@ def start_over(base=None):
                 pass
     said = ' '.join(start(j, base) for j in ORDER)
     if moved:
-        said = 'Started over (the old run is in out/%s: delete it to free the disk). ' % os.path.basename(old) + said
+        said = 'Started over (the old run is in %s/%s: delete it to free the disk). ' % (lines.out(), os.path.basename(old)) + said
     return said
 
 
@@ -843,10 +899,10 @@ def hf_upload(ui, token, repo, new_token=False, only=None):
     """Every finished file to a private Hugging Face model repo, one at a time (skipping what's saved there already,
     unchanged), shown in the studio as it goes."""
     record = os.path.join(HERE, S.ROOT, 'uploaded.json')
-    files = only if only is not None else [(loc, rem) for j in ORDER for loc, rem in JOBS[j]['files']
-                                           if os.path.exists(os.path.join(HERE, loc))]
-    up = {'repo': repo, 'files': [{'loc': loc, 'rem': rem, 'size': human(os.path.getsize(os.path.join(HERE, loc))),
-                                   'state': 'waiting'} for loc, rem in files], 'started': time.time()}
+    files = only if only is not None else [t for j in ORDER for t in files_of(j)]
+    up = {'repo': repo, 'files': [{'loc': t[0], 'rem': t[1], 'to': t[2] if len(t) > 2 and t[2] else repo,
+                                   'size': human(os.path.getsize(os.path.join(HERE, t[0]))), 'state': 'waiting'} for t in files],
+          'started': time.time()}
     ui.upload = up
     try:
         hub = quiet_hf()
@@ -854,32 +910,29 @@ def hf_upload(ui, token, repo, new_token=False, only=None):
         me = api.whoami()['name']
         if new_token:
             keep_token(token)
-        if '/' not in repo:
-            repo = '%s/%s' % (me, repo)
-        up['repo'] = repo
-        api.create_repo(repo, private=True, exist_ok=True, repo_type='model')
+
+        def full(r):
+            return r if '/' in r else '%s/%s' % (me, r)
+        up['repo'] = full(repo)
+        for r in sorted({full(f['to']) for f in up['files']} | {full(repo)}):
+            api.create_repo(r, private=True, exist_ok=True, repo_type='model')
         try:
             with open(record) as f:
-                saved = json.load(f).get(repo, {})
+                every = json.load(f)
         except (OSError, ValueError):
-            saved = {}
+            every = {}
         for f in up['files']:
             path = os.path.join(HERE, f['loc'])
             mark = [os.path.getsize(path), int(os.path.getmtime(path))]
-            if saved.get(f['rem']) == mark:
+            key = f['to'].split('/')[-1]
+            if every.get(key, {}).get(f['rem']) == mark:
                 f['state'] = 'same'
                 continue
             f['state'], f['t0'] = 'sending', time.time()
-            api.upload_file(path_or_fileobj=path, path_in_repo=f['rem'], repo_id=repo,
-                            commit_message='%s, from the training studio' % f['rem'])
+            api.upload_file(path_or_fileobj=path, path_in_repo=f['rem'], repo_id=full(f['to']),
+                            commit_message='%s, from the training studio (%s)' % (f['rem'], LINE['name']))
             f['state'], f['secs'] = 'done', time.time() - f['t0']
-            saved[f['rem']] = mark
-            try:
-                with open(record) as fh:
-                    every = json.load(fh)
-            except (OSError, ValueError):
-                every = {}
-            every[repo] = saved
+            every.setdefault(key, {})[f['rem']] = mark
             with open(record, 'w') as fh:
                 json.dump(every, fh)
         up['finished'] = True
@@ -902,7 +955,7 @@ class UI:
     def __init__(self, price=None, base=None, repo=None):
         self.sel, self.view, self.ask, self.msg = 0, 'main', None, None
         self.price, self.base, self.busy = price, base, False
-        self.repo = repo or 'hyperion-models'
+        self.repo = repo or LINE['hf']['files']
         self.menu, self.upload, self.forget_token = 0, None, False
         self.autosave = False
         self.term = sys.stdout
@@ -1037,7 +1090,7 @@ class UI:
         st = saver_state()
         if self.autosave and st and st.get('state') == 'saving' and alive(st.get('pid')):
             return self.say('It\'s saving by itself right now: wait for it to finish.', AMBER)
-        if not any(os.path.exists(os.path.join(HERE, loc)) for j in ORDER for loc, _ in JOBS[j]['files']):
+        if not any(files_of(j) for j in ORDER):
             return self.say('Nothing to save yet: the models appear as they finish.', AMBER)
         token = None if self.forget_token else hf_token()
         if token:
@@ -1113,7 +1166,8 @@ def read_key(fd, wait):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--price', type=float, help='what the pod costs an hour, in dollars (RunPod shows it)')
-    ap.add_argument('--base', help='Phaethon\'s base model (default Qwen/Qwen3-1.7B; Qwen/Qwen3-4B for the bigger one)')
+    ap.add_argument('--line', default=lines.current(), choices=sorted(lines.LINES), help='which line to train (primal, or nyx)')
+    ap.add_argument('--base', help='Phaethon\'s base model (default: the line\'s, %s)' % LINE['phaethon']['base'])
     ap.add_argument('--autosave', action='store_true', help='save each model to Hugging Face by itself as it finishes '
                                                             '(run hf auth login first)')
     args = ap.parse_args(argv)

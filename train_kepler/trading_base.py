@@ -18,6 +18,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
+from common import lines  # noqa: E402
 from common.status import KEPLER_STAGES, Status  # noqa: E402
 
 repo('kepler')
@@ -35,7 +36,7 @@ BASES = [('trader-base', LONG, 'holding only'), ('trader-base-short', SHORT, 'ab
 def learn(name, choices, a, eng, status, done_before):
     path = os.path.join(a.out, name + '.npz')
     last = os.path.join(a.out, name + '-last.npz')
-    t = Trader(choices, seed=a.seed)
+    t = Trader(choices, hidden=a.hidden, seed=a.seed)
     es = ES(t.flat(), pairs=a.pairs, sigma=0.04, lr=0.01, seed=a.seed)
     best = -1e9
     if os.path.exists(last):
@@ -46,7 +47,7 @@ def learn(name, choices, a, eng, status, done_before):
     if es.t >= a.generations:
         print('%s: done already (%d generations)' % (name, es.t), flush=True)
         return None
-    print('%s (%s): making %d made-up markets to learn from, and 48 to check on...' % (name, choices, a.pool), flush=True)
+    print('%s (%s, %d wide): making %d made-up markets to learn from, and 48 to check on...' % (name, choices, a.hidden, a.pool), flush=True)
     pf, pc = trade.pool(a.pool, seed=1)
     cf, cc = trade.pool(48, seed=2)
     _, hold, _, hold_d = trade.evaluate(t, eng, cf, cc)
@@ -63,7 +64,7 @@ def learn(name, choices, a, eng, status, done_before):
             mark = ''
             if mine > best:
                 best = mine
-                t.save(path, {'kind': 'base', 'generation': g + 1, 'check_score': mine, 'hold_score': hold})
+                t.save(path, {'kind': 'base', 'generation': g + 1, 'check_score': mine, 'hold_score': hold, 'model': lines.name('kepler')})
                 mark = '  (best so far: saved)'
             np.savez(last, best=best, **es.state())
             yearly = trade.show('', d).strip()
@@ -79,12 +80,14 @@ def learn(name, choices, a, eng, status, done_before):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--generations', type=int, default=300)
-    ap.add_argument('--pool', type=int, default=240)
-    ap.add_argument('--markets', type=int, default=24)
-    ap.add_argument('--pairs', type=int, default=12)
+    T = lines.settings('kepler')['trader']
+    ap.add_argument('--generations', type=int, default=T['generations'])
+    ap.add_argument('--pool', type=int, default=T['pool'])
+    ap.add_argument('--markets', type=int, default=T['markets'])
+    ap.add_argument('--pairs', type=int, default=T['pairs'])
+    ap.add_argument('--hidden', type=int, default=T['hidden'], help='the trader\'s hidden layer (Primal 32, Nyx 96)')
     ap.add_argument('--only', choices=[b[0] for b in BASES], help='just one of the two')
-    ap.add_argument('--out', default='out/kepler')
+    ap.add_argument('--out', default=lines.out('kepler'))
     ap.add_argument('--seed', type=int, default=0)
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)

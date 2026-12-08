@@ -21,6 +21,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
+from common import hyperion_quant, lines  # noqa: E402
 from common.status import KEPLER_STAGES, Status  # noqa: E402
 
 KEPLER = repo('kepler')
@@ -84,20 +85,26 @@ def exactly_right(model, ctx, seed, n=64, job=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--config', default='base', help='tiny, small or base (Kepler\'s configs/), or a JSON file')
+    L = lines.settings('kepler')
+    ap.add_argument('--config', default=L['config'], help='tiny, small or base (Kepler\'s configs/), nyx (this repo\'s '
+                    'train_kepler/configs/), or a JSON file. Default: the line\'s (%s)' % L['config'])
     ap.add_argument('--job', default='all', choices=('all',) + jobs.JOBS)
-    ap.add_argument('--steps', type=int, default=30000)
-    ap.add_argument('--batch', type=int, default=128)
-    ap.add_argument('--lr', type=float, default=3e-4)
-    ap.add_argument('--warmup', type=int, default=500)
-    ap.add_argument('--every', type=int, default=1000)
+    ap.add_argument('--steps', type=int, default=L['steps'])
+    ap.add_argument('--batch', type=int, default=L['batch'])
+    ap.add_argument('--lr', type=float, default=L['lr'])
+    ap.add_argument('--warmup', type=int, default=L['warmup'])
+    ap.add_argument('--every', type=int, default=L['every'])
+    ap.add_argument('--fast', action=argparse.BooleanOptionalAction, default=L['fast'],
+                    help='the int8 multiplies on bfloat16 tensor cores (the same numbers, faster; Nyx uses it)')
     ap.add_argument('--workers', type=int, default=min(8, os.cpu_count() or 1))
-    ap.add_argument('--out', default='out/kepler')
+    ap.add_argument('--out', default=lines.out('kepler'))
     ap.add_argument('--resume', action='store_true')
     ap.add_argument('--seed', type=int, default=0)
     args = ap.parse_args(argv)
 
-    path = args.config if args.config.endswith('.json') else os.path.join(KEPLER, 'configs', args.config + '.json')
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'configs', args.config + '.json')
+    path = args.config if args.config.endswith('.json') else here if os.path.exists(here) else os.path.join(KEPLER, 'configs', args.config + '.json')
+    hyperion_quant.set_fast(args.fast)
     cfg = dict(json.load(open(path)), vocab=len(tasks.CHARS))
     dev = 'cuda' if torch.cuda.is_available() else 'cpu'
     torch.backends.cuda.matmul.allow_tf32 = True
@@ -116,7 +123,8 @@ def main(argv=None):
     n = sum(p.numel() for p in model.parameters())
     print('Kepler: %s weights, %s, on %s' % ('{:,}'.format(n), json.dumps(cfg), dev), flush=True)
     status = Status('kepler', KEPLER_STAGES, fresh=start == 0)
-    status.update(about='%s weights · %s' % ('{:,}'.format(n), torch.cuda.get_device_name(0) if dev == 'cuda' else 'CPU'))
+    status.update(about='%s · %s weights · %s%s' % (lines.name('kepler'), '{:,}'.format(n), torch.cuda.get_device_name(0) if dev == 'cuda' else 'CPU',
+                                                    ' · bf16' if args.fast else ''))
     status.stage('learning', total=args.steps, unit='steps')
     status.update(step=start, step0=start, force=True)
 
@@ -155,7 +163,7 @@ def main(argv=None):
             torch.save({'model': model.state_dict(), 'opt': opt.state_dict(), 'step': step + 1, 'best': max(best, acc), 'cfg': cfg}, last)
             if acc > best:
                 best = acc
-                model.export(os.path.join(args.out, 'kepler.hyp.npz'), {'step': step + 1, 'right': acc, 'trained': 'GPU, int8-aware'})
+                model.export(os.path.join(args.out, 'kepler.hyp.npz'), {'step': step + 1, 'right': acc, 'trained': 'GPU, int8-aware', 'model': lines.name('kepler')})
                 print('         saved %s (%d%% right)' % (os.path.join(args.out, 'kepler.hyp.npz'), round(100 * acc)), flush=True)
     status.done('the best: %d%% exactly right' % round(100 * max(best, 0)))
 

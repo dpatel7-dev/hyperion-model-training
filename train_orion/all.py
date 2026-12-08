@@ -16,19 +16,21 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import steps  # noqa: E402
+from common import lines  # noqa: E402
 from common.status import ORION_STAGES  # noqa: E402
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--out', default='out/orion')
+    ap.add_argument('--out', default=lines.out('orion'))
     ap.add_argument('--workers', type=int, default=max(1, ((os.cpu_count() or 1) - 6) // 2),
                     help='CPU cores to use (default: half of all but 6; Hermes gets the other half)')
     ap.add_argument('--fresh', action='store_true')
     a = ap.parse_args(argv)
     w = ['--workers', str(a.workers), '--out', a.out, '--resume']
     return steps.run('orion', ORION_STAGES, [('routes', ['train_orion/train_es.py', '--then'] + w),
-                                             ('crews', ['train_orion/train_es.py', '--kind', 'crew'] + w)], a.out, a.fresh)
+                                             ('crews', ['train_orion/train_es.py', '--kind', 'crew'] + w)], a.out, a.fresh,
+                     about=lines.name('orion'))
 
 
 if __name__ == '__main__':

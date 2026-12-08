@@ -21,6 +21,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
+from common import lines  # noqa: E402
 from common.status import PHAETHON_STAGES, Status  # noqa: E402
 
 repo('phaethon')
@@ -72,16 +73,17 @@ def collate(data, idx, pad):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--base', default='Qwen/Qwen3-1.7B')
-    ap.add_argument('--data', default='out/phaethon/data')
-    ap.add_argument('--out', default='out/phaethon')
-    ap.add_argument('--rank', type=int, default=32)
-    ap.add_argument('--alpha', type=int, default=64)
-    ap.add_argument('--lr', type=float, default=1e-4)
+    P = lines.settings('phaethon')
+    ap.add_argument('--base', default=P['base'])
+    ap.add_argument('--data', default=os.path.join(lines.out('phaethon'), 'data'))
+    ap.add_argument('--out', default=lines.out('phaethon'))
+    ap.add_argument('--rank', type=int, default=P['rank'])
+    ap.add_argument('--alpha', type=int, default=P['alpha'])
+    ap.add_argument('--lr', type=float, default=P['lr'])
     ap.add_argument('--epochs', type=float, default=1.0)
-    ap.add_argument('--micro', type=int, default=8)
-    ap.add_argument('--accum', type=int, default=4)
-    ap.add_argument('--most', type=int, default=2048, help='most tokens in one example')
+    ap.add_argument('--micro', type=int, default=P['micro'])
+    ap.add_argument('--accum', type=int, default=P['accum'])
+    ap.add_argument('--most', type=int, default=P['most'], help='most tokens in one example')
     ap.add_argument('--every', type=int, default=50)
     ap.add_argument('--resume', action='store_true')
     ap.add_argument('--seed', type=int, default=0)

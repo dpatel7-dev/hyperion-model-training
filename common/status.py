@@ -15,11 +15,14 @@ import json
 import os
 import time
 
-ROOT = os.environ.get('HYPERION_STATUS', 'out/status')
+from . import lines
+
+ROOT = os.environ.get('HYPERION_STATUS') or os.path.join(lines.out(), 'status')       # out/status, or out-nyx/status for Nyx
 KEPLER_STAGES = ['learning', 'trading base']
 ORION_STAGES = ['routes', 'crews']
-HERMES_STAGES = ['home', 'battery', 'robot', 'sorting', 'lander']
+HERMES_STAGES = list(lines.settings('hermes')['skills'])        # the line's skills (Nyx adds ev and building)
 CODE_STAGES = ['waiting for the GPU', 'starting', 'ready']
+CODE_LEARN_STAGES = ['tasks', 'waiting for the GPU', 'practice', 'learning', 'ready']        # Phaethon-Code-Nyx: it learns
 PHAETHON_STAGES = ['practice data', 'everyday answers', 'learning', 'export', 'verifier']
 EVERY = 2.0
 
