@@ -228,6 +228,18 @@ class Sim(unittest.TestCase):
                 self.assertIn('error', many['answers'][1])
                 self.assertIn('error', many['answers'][2])
                 self.assertIn('error', handler.handle({'input': {'do': 'batch', 'jobs': [{'do': 'list'}] * 51}}))
+                # Phaethon's own tools, run here for Helios, with only the files sent along
+                t = handler.handle({'input': {'do': 'tools', 'line': 'nyx'}})
+                names = [x['function']['name'] for x in t['tools']]
+                self.assertIn('look', names)
+                self.assertTrue(t['system'].startswith('You are Phaethon'))
+                said = handler.handle({'input': {'do': 'tool', 'line': 'nyx', 'name': 'calc', 'args': {'program': 'sum(amount)', 'table': 'd/sales.csv'},
+                                                 'files': {'d/sales.csv': 'amount\n10\n2.5\n'}}})
+                self.assertEqual(said['text'], '12.5')
+                for bad in ({'../x.csv': 'a'}, {'/etc/x.csv': 'a'}, {'x.txt': 'a'}):
+                    self.assertIn('error', handler.handle({'input': {'do': 'tool', 'line': 'nyx', 'name': 'look', 'args': {'table': 'x.csv'}, 'files': bad}}))
+                self.assertTrue(handler.handle({'input': {'do': 'tool', 'line': 'nyx', 'name': 'look',
+                                                          'args': {'table': '../../etc/passwd'}}})['text'].startswith('error'))
                 self.assertIn('error', handler.handle({'input': {'do': 'ask', 'line': 'nyx', 'question': 'What is 2 + 2?'}}))   # no kepler.hyp.npz
                 self.assertIn('error', handler.handle({'input': {'do': 'fly', 'line': 'nyx'}}))
                 self.assertIn('error', handler.handle({'input': {'do': 'sim', 'line': 'zeus'}}))

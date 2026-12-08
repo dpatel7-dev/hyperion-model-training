@@ -17,6 +17,10 @@ Send it a job (POST https://api.runpod.ai/v2/ENDPOINT/runsync, with your RunPod 
     {"input": {"do": "portfolio", "line": "nyx", "prices": ["date,close\\n...", "..."], "names": ["fund A", "fund B"]}}
     {"input": {"do": "ask", "line": "nyx", "question": "Dinner was $84.50 plus 18%, split 3 ways?", "table": "csv..."}}
     {"input": {"do": "batch", "jobs": [{"do": "decide", ...}, {"do": "plan", ...}]}}   up to 50 at once, answered in order
+    {"input": {"do": "tools", "line": "nyx"}}                                   Phaethon's system message and tools
+    {"input": {"do": "tool", "line": "nyx", "name": "plan_jobs", "args": {"jobs": "jobs.csv", "people": "people.csv"},
+               "files": {"jobs.csv": "job,minutes\\n...", "people.csv": "..."}}}     run one of Phaethon's tools, with your files
+                                                                                (Helios does this for Phaethon-Nyx's tool calls)
 
 Everyone gets the same models and the same limits: a person with one car and a company with a fleet. The limits
 (MOST) are sized for a company: 1,000 jobs and 150 people in a plan, 100,000 rows to decide at once (one per car,
@@ -39,7 +43,8 @@ from common import lines  # noqa: E402
 HF_USER = os.environ.get('HF_USER', 'dpateldev7')
 KEEP = os.environ.get('HYPERION_FILES') or ('/runpod-volume/hyperion' if os.path.isdir('/runpod-volume') else os.path.join(tempfile.gettempdir(), 'hyperion'))
 WANT = ['kepler/*.npz', 'hermes/hermes-*.npz', 'orion/*.npz']
-MOST = {'jobs': 1000, 'people': 150, 'days': 20000, 'rows': 250000, 'observe': 100000, 'fleet': 5000, 'markets': 20, 'batch': 50}
+MOST = {'jobs': 1000, 'people': 150, 'days': 20000, 'rows': 250000, 'observe': 100000, 'fleet': 5000, 'markets': 20, 'batch': 50,
+        'files': 20, 'file_bytes': 8 * 1024 * 1024}
 _models, _lock = {}, threading.Lock()
 
 
@@ -93,6 +98,8 @@ def _do(do, a, line):
     from simulator import parts
     from simulator.run import run
     from simulator.situations import SITUATIONS
+    if do in ('tools', 'tool'):
+        return _phaethon_tool(do, a, line)
     if do == 'list':
         here = {}
         for lid in lines.LINES:
@@ -206,6 +213,43 @@ def _do(do, a, line):
         table = _csv(a.get('table'), MOST['rows'], 'rows') if a.get('table') else None
         return parts.kepler_ask(m, q, table, str(a.get('table_name') or 'table'))
     raise ValueError('"do" can be: list, sim, hermes, decide, plan, replan, trade, portfolio, ask or batch.')
+
+
+def _phaethon_tool(do, a, line):
+    """Phaethon's own tools (phaethon/tools.py), run here with this line's trained files: the same answers Phaethon
+    learned from. A tool only reads the files sent with the call, in a folder of their own."""
+    from common.paths import repo
+    repo('phaethon')
+    from phaethon.agent import SYSTEM
+    from phaethon.tools import Tools
+    where = files(line)
+    have = {'home': 'hermes/hermes-home.npz', 'routes': 'orion/orion.npz', 'crew': 'orion/crew.npz', 'ev': 'hermes/hermes-ev.npz',
+            'building': 'hermes/hermes-building.npz', 'trader': 'kepler/trader-base.npz'}
+    models_ = {k: os.path.join(where, rel) for k, rel in have.items() if os.path.exists(os.path.join(where, rel))}
+    with tempfile.TemporaryDirectory() as t:
+        tools = Tools(t, models_)
+        if do == 'tools':
+            return {'system': SYSTEM, 'tools': tools.specs(), 'line': line}
+        sent = a.get('files') or {}
+        if not isinstance(sent, dict) or len(sent) > MOST['files']:
+            raise ValueError('files: at most %d, as {"name.csv": "its text"}.' % MOST['files'])
+        for rel, text in sent.items():
+            rel = str(rel).replace('\\', '/')
+            parts = [x for x in rel.split('/') if x]
+            if not parts or rel.startswith('/') or '..' in parts or not rel.lower().endswith('.csv'):
+                raise ValueError('files: "%s" isn\'t a .csv file\'s place inside your folder.' % rel)
+            text = str(text)
+            if len(text.encode('utf-8')) > MOST['file_bytes']:
+                raise ValueError('files: %s is too big (at most 8 MB).' % rel)
+            full = os.path.join(t, *parts)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, 'w', encoding='utf-8') as f:
+                f.write(text)
+        name, args = str(a.get('name') or ''), a.get('args') or {}
+        if not isinstance(args, dict):
+            raise ValueError('args: the tool call\'s arguments, as an object.')
+        said = tools.run(name, args)
+        return {'name': name, 'text': str(said).replace(t + os.sep, '').replace(t, '.'), 'line': line}
 
 
 def _orion_plan():

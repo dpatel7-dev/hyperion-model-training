@@ -69,6 +69,7 @@ What you can ask it (`"do"`):
 | `portfolio` | Kepler: several markets, one account | `{"prices": ["date,close\n...", "..."], "names": ["fund A", "fund B"]}` |
 | `ask` | Kepler, the calculator | `{"question": "...", "table": "csv..."}` |
 | `batch` | up to 50 of these at once | `{"jobs": [{"do": "decide", ...}, {"do": "plan", ...}]}` |
+| `tools`, `tool` | Phaethon's own tools, run with your files (Helios uses these for Phaethon-Nyx) | `{"name": "plan_jobs", "args": {...}, "files": {"jobs.csv": "..."}}` |
 
 Every request can say `"line": "primal"` or `"line": "nyx"` (the default).
 
