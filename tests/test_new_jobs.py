@@ -310,3 +310,83 @@ class TestHermes(unittest.TestCase):
             st = S.read('hermes', os.path.join(d, 'status'))
             self.assertEqual((st['state'], st['stage']), ('done', 'lander'))
             self.assertIn('lander', st['summary'])
+
+
+class TestSavingByItself(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.old = (S.ROOT, studio.HERE, sys.modules.get('huggingface_hub'), sys.modules.get('huggingface_hub.constants'))
+        studio.HERE = self.d.name
+        S.ROOT = os.path.join(self.d.name, 'out', 'status')
+        os.makedirs(S.ROOT)
+        sys.path.insert(0, os.path.join(HERE, 'tools'))
+        import autosave
+        self.autosave = autosave
+
+    def tearDown(self):
+        S.ROOT, studio.HERE = self.old[0], self.old[1]
+        for name, mod in (('huggingface_hub', self.old[2]), ('huggingface_hub.constants', self.old[3])):
+            if mod is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = mod
+        self.d.cleanup()
+
+    def job(self, name, done, files=()):
+        st = S.Status(name, root=S.ROOT, fresh=True)
+        st.stage('x', total=1)
+        if done:
+            st.done('ok')
+        for f in files:
+            p = os.path.join(self.d.name, f)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            write(p, 'weights')
+
+    def test_each_model_goes_up_when_it_finishes(self):
+        hub = FakeHub(self.d.name)
+        self.job('kepler', True, ['out/kepler/kepler.hyp.npz', 'out/kepler/trader-base.npz'])
+        self.job('orion', False, ['out/orion/orion.npz'])                 # still training (this process is alive)
+        state = {'repo': 'hyperion-models', 'files': []}
+        self.assertFalse(self.autosave.once('hf_good', 'hyperion-models', state))
+        self.assertEqual(sorted(hub.sent), ['kepler/kepler.hyp.npz', 'kepler/trader-base.npz'])
+        self.assertEqual(state['state'], 'watching')
+        self.assertEqual(state['waiting_for'], ['orion'])
+        hub.sent.clear()
+        self.assertFalse(self.autosave.once('hf_good', 'hyperion-models', state))
+        self.assertEqual(hub.sent, [])                                     # nothing new: nothing sent
+        self.job('orion', True, ['out/orion/orion.npz', 'out/orion/crew.npz'])
+        self.assertTrue(self.autosave.once('hf_good', 'hyperion-models', state))
+        self.assertEqual(sorted(hub.sent), ['orion/crew.npz', 'orion/orion.npz'])
+        self.assertEqual(state['state'], 'done')
+        self.assertEqual(len(state['files']), 4)                           # what it saved before stays shown
+        with open(os.path.join(S.ROOT, 'save.json')) as f:
+            self.assertEqual(json.load(f)['repo_id'], 'dpateldev7/hyperion-models')
+        ui = studio.UI()
+        ui.autosave = True
+        text = '\n'.join(studio.render(ui, 120, 50).text_lines())
+        self.assertIn('Saving by itself · dpateldev7/hyperion-models', text)
+
+    def test_the_switch_asks_for_a_token_only_when_it_needs_one(self):
+        FakeHub(self.d.name)
+        started = []
+        real = studio.start_saver
+        studio.start_saver = lambda repo: started.append(repo) or 'started'
+        try:
+            ui = studio.UI()
+            ui.switch_autosave()
+            self.assertEqual(ui.ask['then'], 'token_auto')                 # no token on this pod yet
+            ui._token_then_autosave('hf_good')
+            self.assertTrue(ui.autosave)
+            self.assertEqual(started, ['hyperion-models'])
+            with open(os.path.join(S.ROOT, 'studio.json')) as f:
+                self.assertTrue(json.load(f)['autosave'])
+            ui.switch_autosave()
+            self.assertFalse(ui.autosave)
+        finally:
+            studio.start_saver = real
+
+    def test_no_token_says_how_to_give_one(self):
+        FakeHub(self.d.name)
+        self.assertEqual(self.autosave.main(['--every', '0']), 1)
+        with open(os.path.join(S.ROOT, 'save.json')) as f:
+            self.assertIn('hf auth login', json.load(f)['error'])
