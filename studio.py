@@ -466,8 +466,23 @@ def draw_main(c, ui):
     y += 5
     # ready to save, or saving
     ready = [(loc, rem) for j in ORDER for loc, rem in JOBS[j]['files'] if os.path.exists(os.path.join(HERE, loc))]
+    auto = saver_state() if ui.autosave else None
     if ui.upload and y + 4 < h - 2:
         y = draw_upload(c, ui, y)
+    elif auto and auto.get('files') and auto.get('state') != 'off' and y + 4 < h - 2:
+        y = draw_upload(c, ui, y, auto)
+    elif ui.autosave and y + 3 < h - 2:
+        c.box(2, y, w - 4, 3, AMBER, title='Saving by itself', right=('on', GREEN))
+        c.limit = w - 4
+        if auto and auto.get('state') == 'failed':
+            c.put(4, y + 1, '✗ ' + (auto.get('error') or 'it stopped'), RED, bold=True)
+        elif saver_running():
+            c.put(4, y + 1, 'Each model goes to huggingface.co/%s as soon as it finishes. Nothing has finished yet.'
+                  % (auto.get('repo_id') or ui.repo), DIM)
+        else:
+            c.put(4, y + 1, 'The saver isn\'t running: it starts with "Start everything" (or m → Save by itself).', AMBER)
+        c.limit = None
+        y += 4
     elif y + 3 < h - 2:
         c.box(2, y, w - 4, 3, AMBER, title='Ready to save')
         if ready:
@@ -489,21 +504,24 @@ def draw_main(c, ui):
     draw_keys(c, ui)
 
 
-def draw_upload(c, ui, y):
-    """The saving to Hugging Face, file by file, inside the studio. Returns the next free row."""
-    up = ui.upload
+def draw_upload(c, ui, y, up=None):
+    """The saving to Hugging Face, file by file, inside the studio (the studio's own, or the saver's). Returns the
+    next free row."""
+    up = up or ui.upload
+    auto = up is not ui.upload
     w, h = c.w, c.h
     files = up['files']
     room = max(1, min(len(files), h - 4 - y - 3))
     sent = sum(1 for f in files if f['state'] in ('done', 'same'))
     if up.get('error'):
         right = ('✗ stopped', RED)
-    elif up.get('finished'):
-        right = ('✓ all saved', GREEN)
+    elif up.get('finished') or (auto and up.get('state') in ('done', 'watching')):
+        right = ('✓ all saved' if up.get('state') != 'watching' else '✓ saved · watching for more', GREEN)
     else:
         right = ('%d of %d' % (sent, len(files)), SKY)
     c.box(2, y, w - 4, room + 2 + (1 if up.get('error') or up.get('finished') else 0), SKY,
-          title='Saving to Hugging Face · %s' % (up.get('repo') or '…'), right=right)
+          title='%s · %s' % ('Saving by itself' if auto else 'Saving to Hugging Face', up.get('repo_id') or up.get('repo') or '…'),
+          right=right)
     now = next((k for k, f in enumerate(files) if f['state'] == 'sending'), 0)
     first = max(0, min(now - room // 2, len(files) - room))
     c.limit = w - 4
@@ -579,7 +597,9 @@ def menu_items(ui):
             one,
             ('stopall', 'Stop everything', 'training carries on from its last save next time'),
             ('log', 'Show %s\'s log' % name, ''),
-            ('save', 'Save to Hugging Face', 'every finished model, to a private repo'),
+            ('save', 'Save to Hugging Face now', 'every finished model, to a private repo'),
+            ('autosave', 'Save by itself as models finish: %s' % ('on' if ui.autosave else 'off'),
+             'to Hugging Face, in the background, even with the studio closed'),
             ('price', 'What the pod costs an hour: %s' % ('$%.2f' % ui.price if ui.price else 'not set'), 'for the "so far" figure'),
             ('base', 'Phaethon\'s base: %s' % base, 'Enter switches it (before Phaethon starts)'),
             ('repo', 'Hugging Face repo: %s' % ui.repo, 'where Save puts things'),
@@ -614,7 +634,8 @@ HELP = [('m', 'the menu: everything below, and the settings'),
         ('a', 'start everything (Phaethon Code waits until the GPU is free)'),
         ('x', 'stop the chosen one (it asks first)'),
         ('l', 'the chosen one\'s whole log (l again to go back)'),
-        ('u', 'save every finished model to Hugging Face (only what changed)'),
+        ('u', 'save every finished model to Hugging Face now (only what changed)'),
+        ('m → Save by itself', 'each model goes to Hugging Face as soon as it finishes'),
         ('q', 'close the studio: training carries on; open it again with python3 studio.py')]
 
 
@@ -704,6 +725,48 @@ def stop(job):
     return said
 
 
+def saver_state():
+    try:
+        with open(os.path.join(HERE, S.ROOT, 'save.json')) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def saver_running():
+    st = saver_state()
+    return bool(st and st.get('state') in ('watching', 'saving') and alive(st.get('pid')))
+
+
+def start_saver(repo):
+    """The saver that sends each model to Hugging Face as it finishes (tools/autosave.py), in the background."""
+    if saver_running():
+        return ''
+    os.makedirs(os.path.join(HERE, 'logs'), exist_ok=True)
+    log = open(os.path.join(HERE, 'logs', 'save.log'), 'a')
+    log.write('\n== %s: saving by itself to %s\n' % (time.strftime('%Y-%m-%d %H:%M'), repo))
+    log.flush()
+    subprocess.Popen([sys.executable, '-u', 'tools/autosave.py', '--repo', repo], cwd=HERE, stdout=log,
+                     stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+    return 'Saving by itself: each model goes to Hugging Face as it finishes.'
+
+
+def stop_saver():
+    st = saver_state()
+    if st and alive(st.get('pid')):
+        try:
+            os.killpg(int(st['pid']), signal.SIGTERM)
+        except (OSError, ValueError):
+            pass
+    if st:
+        st['state'] = 'off'
+        try:
+            with open(os.path.join(HERE, S.ROOT, 'save.json'), 'w') as f:
+                json.dump(st, f)
+        except OSError:
+            pass
+
+
 def stop_all():
     for j in ORDER:
         if job_state(j)[0] in ('running', 'starting', 'ready'):
@@ -776,11 +839,12 @@ def human(b):
         b /= 1024
 
 
-def hf_upload(ui, token, repo, new_token=False):
+def hf_upload(ui, token, repo, new_token=False, only=None):
     """Every finished file to a private Hugging Face model repo, one at a time (skipping what's saved there already,
     unchanged), shown in the studio as it goes."""
     record = os.path.join(HERE, S.ROOT, 'uploaded.json')
-    files = [(loc, rem) for j in ORDER for loc, rem in JOBS[j]['files'] if os.path.exists(os.path.join(HERE, loc))]
+    files = only if only is not None else [(loc, rem) for j in ORDER for loc, rem in JOBS[j]['files']
+                                           if os.path.exists(os.path.join(HERE, loc))]
     up = {'repo': repo, 'files': [{'loc': loc, 'rem': rem, 'size': human(os.path.getsize(os.path.join(HERE, loc))),
                                    'state': 'waiting'} for loc, rem in files], 'started': time.time()}
     ui.upload = up
@@ -840,6 +904,7 @@ class UI:
         self.price, self.base, self.busy = price, base, False
         self.repo = repo or 'hyperion-models'
         self.menu, self.upload, self.forget_token = 0, None, False
+        self.autosave = False
         self.term = sys.stdout
         self.gpu = Gpu()
         self.prev = []
@@ -871,7 +936,7 @@ class UI:
         elif k in ('s', '\r', '\n'):
             self.say(start(job, self.base), GREEN)
         elif k == 'a':
-            self.say(' '.join(start(j, self.base) for j in ORDER), GREEN)
+            self.start_all()
         elif k == 'x':
             if job_state(job)[0] in ('running', 'starting', 'ready'):
                 self.ask = {'prompt': 'Stop %s? It can carry on later from its last save. (y / n)' % JOBS[job]['name'], 'text': '', 'then': 'stop', 'job': job, 'yn': True}
@@ -898,7 +963,7 @@ class UI:
     def choose(self, what):
         job = ORDER[self.sel]
         if what == 'all':
-            self.say(' '.join(start(j, self.base) for j in ORDER), GREEN)
+            self.start_all()
         elif what == 'scratch':
             self.ask = {'prompt': 'Train everything again from the start? What\'s running stops, and what\'s been made moves to out/old-… (y / n)',
                         'text': '', 'then': 'scratch', 'yn': True}
@@ -912,6 +977,8 @@ class UI:
             self.view = 'log'
         elif what == 'save':
             self.save()
+        elif what == 'autosave':
+            self.switch_autosave()
         elif what == 'price':
             self.ask = {'prompt': 'What the pod costs an hour, in dollars (RunPod shows it):', 'text': '', 'then': 'price'}
         elif what == 'base':
@@ -926,18 +993,50 @@ class UI:
             return 'quit'
         return None
 
+    def start_all(self):
+        said = ' '.join(start(j, self.base) for j in ORDER)
+        if self.autosave:
+            said += ' ' + start_saver(self.repo)
+        self.say(said.strip(), GREEN)
+
+    def switch_autosave(self):
+        if self.autosave:
+            self.autosave = False
+            stop_saver()
+            self.keep()
+            return self.say('Saving by itself: off. Press u to save when you like.', AMBER)
+        if hf_token():
+            self.autosave = True
+            self.keep()
+            return self.say(start_saver(self.repo) or 'Saving by itself: on.', GREEN)
+        self.ask = {'prompt': 'Paste a Hugging Face "Write" token (huggingface.co → Settings → Access Tokens):', 'text': '',
+                    'then': 'token_auto', 'secret': True}
+
+    def _token_then_autosave(self, token):
+        try:
+            quiet_hf().HfApi(token=token).whoami()
+            keep_token(token)
+        except Exception:
+            return self.say('✗ Hugging Face said no to that token: it needs to be a "Write" token.', RED, sticky=True)
+        self.autosave = True
+        self.keep()
+        self.say(start_saver(self.repo) or 'Saving by itself: on.', GREEN, sticky=True)
+
     def keep(self):
         """The settings, for next time."""
         try:
             os.makedirs(os.path.join(HERE, S.ROOT), exist_ok=True)
             with open(os.path.join(HERE, S.ROOT, 'studio.json'), 'w') as f:
-                json.dump({'price': self.price, 'base': self.base, 'repo': self.repo}, f)
+                json.dump({'price': self.price, 'base': self.base, 'repo': self.repo, 'autosave': self.autosave}, f)
         except OSError:
             pass
 
     def save(self):
         if self.busy:
             return
+        st = saver_state()
+        if self.autosave and st and st.get('state') == 'saving' and alive(st.get('pid')):
+            return self.say('It\'s saving by itself right now: wait for it to finish.', AMBER)
         if not any(os.path.exists(os.path.join(HERE, loc)) for j in ORDER for loc, _ in JOBS[j]['files']):
             return self.say('Nothing to save yet: the models appear as they finish.', AMBER)
         token = None if self.forget_token else hf_token()
@@ -961,7 +1060,7 @@ class UI:
                 elif a['then'] == 'stopall':
                     self.say(stop_all(), AMBER)
                 elif a['then'] == 'scratch':
-                    self.say(start_over(self.base), GREEN, sticky=True)
+                    self.say(start_over(self.base) + (' ' + start_saver(self.repo) if self.autosave else ''), GREEN, sticky=True)
             return
         if k == '\x1b':
             self.ask = None
@@ -973,6 +1072,11 @@ class UI:
                 token = a['text'].strip()
                 if token:
                     self.go_save(token, True)
+            elif a['then'] == 'token_auto':
+                token = a['text'].strip()
+                if token:
+                    self.say('Checking the token with Hugging Face…', SKY)
+                    threading.Thread(target=self._token_then_autosave, args=(token,), daemon=True).start()
             elif a['then'] == 'price':
                 try:
                     self.price = float(a['text'].strip().lstrip('$'))
@@ -1010,6 +1114,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--price', type=float, help='what the pod costs an hour, in dollars (RunPod shows it)')
     ap.add_argument('--base', help='Phaethon\'s base model (default Qwen/Qwen3-1.7B; Qwen/Qwen3-4B for the bigger one)')
+    ap.add_argument('--autosave', action='store_true', help='save each model to Hugging Face by itself as it finishes '
+                                                            '(run hf auth login first)')
     args = ap.parse_args(argv)
     os.chdir(HERE)
     keep = os.path.join(S.ROOT, 'studio.json')
@@ -1021,6 +1127,12 @@ def main(argv=None):
     price = args.price if args.price is not None else saved.get('price')
     base = args.base or saved.get('base')
     ui = UI(price, base, saved.get('repo'))
+    ui.autosave = bool(args.autosave or saved.get('autosave'))
+    if args.autosave and not hf_token():
+        print('To save by itself, give this pod your Hugging Face token first: hf auth login')
+        return 1
+    if ui.autosave and any(job_state(j)[0] in ('running', 'starting') for j in TRAINING):
+        start_saver(ui.repo)                     # (training's already going: make sure the saver is too)
     os.makedirs(S.ROOT, exist_ok=True)
     ui.keep()
     if not sys.stdin.isatty():

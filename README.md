@@ -26,6 +26,7 @@ its weights to int8 (a scale per column), so the weights you download are exactl
    - **Pod name:** anything, like `hyperion-training`.
    - **GPU:** an **A100 SXM** (80 GB), **1** of them.
    - **Template:** RunPod's **PyTorch** (any 2.x is fine).
+   - **Container Disk: 50 GB.** Phaethon's starting model and some install caches go there.
    - **Storage:** where it says "Nothing mounted at the template's path", click **Add volume** and give the
      pod's own volume **150 GB** at `/workspace` (not a network volume). That's room for the training (about
      20 GB) and for Phaethon Code's brain (about 75 GB with the program that runs it).
@@ -41,9 +42,18 @@ its weights to int8 (a scale per column), so the weights you download are exactl
    ```
    The last line should say which GPU it found. (On a pod you've used before, run `git pull` and
    `bash setup.sh` instead of the clone: setup.sh updates the other repos too.)
-5. **Open the studio:**
+5. **Give the pod your Hugging Face token**, so it can save the models by itself as they finish:
    ```
-   python3 studio.py --price 2.19
+   hf auth login
+   ```
+   - First, make a token: on huggingface.co, click your picture → **Settings** → **Access Tokens** →
+     **Create new token**, type **Write**, and copy it.
+   - Paste it at the prompt. Nothing shows while you paste, which is normal. Press Enter.
+   - When it asks "Add token as git credential?", type **n** and press Enter.
+   - If it says `hf: command not found`, use `huggingface-cli login` instead.
+6. **Open the studio, saving by itself:**
+   ```
+   python3 studio.py --price 2.19 --autosave
    ```
    It shows a card for each model, how the GPU is doing, and what's ready to save. Press **a** to start
    everything. Kepler and Phaethon train on the GPU while Orion and Hermes use the CPU. Phaethon Code waits,
@@ -71,22 +81,23 @@ its weights to int8 (a scale per column), so the weights you download are exactl
    The steps light up as each one finishes: Kepler has 2, Phaethon 5, Orion 2 and Hermes 5. To train
    everything again from the beginning, use **m** → **Start everything from scratch**. What's there goes
    aside, into `out/old-…`, so nothing is deleted without you; delete it yourself to free the disk.
-6. **Save to Hugging Face.** When the "Ready to save" box lists files, press **u**. The first time, it asks
-   for a token: on huggingface.co, click your picture → **Settings** → **Access Tokens** → **Create new
-   token**, type **Write**. Copy it, paste it into the studio (it shows dots) and press Enter. It remembers it
-   for next time. A "Saving to Hugging Face" box then shows each file as it goes, inside the studio. Press
-   **u** again after more finish: it only sends what's new or changed. The repo is `hyperion-models` (private)
-   unless you change it in the menu.
-7. **Use Phaethon Code** when its card says **ready**. Open a second terminal (*File* → *New* → *Terminal*):
+7. **Saving happens by itself.** As each model finishes, its files go to your private Hugging Face repo
+   (`hyperion-models`, unless you change it in the menu). A "Saving by itself" box shows each file as it
+   goes. It keeps working if you close the studio, and it stops once everything is trained and saved. You
+   can also:
+   - turn it on or off in the menu: **m** → **Save by itself as models finish**. If the pod has no token yet,
+     it asks for one;
+   - press **u** to save what's finished right now (only what's new or changed).
+8. **Use Phaethon Code** when its card says **ready**. Open a second terminal (*File* → *New* → *Terminal*):
    ```
    cd /workspace/Phaetheon-Code
    python3 coder.py --check
    python3 coder.py --project examples/shop --test "python3 -m unittest -q" --attempts 3 "make the tests pass"
    ```
    Its own README has the rest. Pressing **x** on its card stops the brain.
-8. **Stop paying.** Save first, then on RunPod's *Pods* page, click the square (stop), then the bin
+9. **Stop paying.** When the saving box says everything is saved, on RunPod's *Pods* page, click the square (stop), then the bin
    (terminate). Terminating deletes everything on the pod.
-9. **Later, on any computer**, get the files back from Hugging Face:
+10. **Later, on any computer**, get the files back from Hugging Face:
    ```
    python3 -m pip install -U huggingface_hub
    hf auth login
@@ -134,4 +145,5 @@ Phaethon writes conversations exactly as Qwen3's own chat template does. GitHub 
 - `train_orion/`: `all.py` (routes, then crews) and `train_es.py` (their learning, over every core)
 - `train_hermes/`: `all.py` (its five skills in order) and `train_es.py` (its learning, over every core)
 - `tools/code_brain.py`: Phaethon Code's brain, started once the GPU is free (with Phaethon Code's serve.sh)
+- `tools/autosave.py`: saving each model to Hugging Face by itself, as it finishes
 - `SPEC.md`: the exact settings

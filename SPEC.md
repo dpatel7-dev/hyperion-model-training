@@ -84,6 +84,9 @@ Hugging Face repo). While it's open, the studio draws through its own copy of th
 that would print (a library's progress bars or warnings) goes to `logs/studio.log`.
 
 Saving (u): Hugging Face's progress bars and messages are switched off, and the saving runs in the background,
-file by file, shown in a box in the studio. The token is checked (`whoami`) before it's kept, in Hugging Face's
+file by file, shown in a box in the studio. Saving by itself (`--autosave`, or the menu; kept in studio.json)
+runs `tools/autosave.py` in the background (its own session, so it outlives the studio): every 60 s it saves the
+files of each model whose status is done and that aren't saved unchanged already, writes how it's going to
+`out/status/save.json` (the studio draws it), and stops once it has seen training going and none is left. The token is checked (`whoami`) before it's kept, in Hugging Face's
 usual place (mode 600). A file whose size and time haven't changed since it was last saved to that repo
 (`out/status/uploaded.json`) is skipped.
