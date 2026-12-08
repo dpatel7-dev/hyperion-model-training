@@ -66,27 +66,14 @@ def brain_alive(where):
         return False
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--stop', action='store_true')
-    a = ap.parse_args(argv)
-    where = repo('code')
-    if a.stop:
-        return subprocess.call(['bash', 'serve.sh', 'stop'], cwd=where)
-    status = S.Status('code', S.CODE_STAGES, fresh=True)
-    status.update(about='Qwen3.8-27B with vLLM · not trained, downloaded', force=True)
-    if brain_alive(where):
-        status.stage('ready')
-        status.done('the brain is ready: cd %s && python3 coder.py --check' % where)
-        print('The brain is already running.', flush=True)
-        return 0
-    status.stage('waiting for the GPU')
+def wait_for_gpu(status, jobs=GPU_JOBS, most_gb=4):
+    """Wait until the GPU jobs have finished and the GPU is (nearly) empty, saying why on the card."""
     said = None
     while True:
-        busy = training()
+        busy = [j for j in training() if j in jobs]
         used = gpu_used_gb()
-        if not busy and used < 4:
-            break
+        if not busy and used < most_gb:
+            return
         why = ('waiting for %s to finish training' % ' and '.join(j.capitalize() for j in busy) if busy
                else 'waiting for the GPU to empty (%.0f GB in use)' % used)
         if why != said:
@@ -94,16 +81,18 @@ def main(argv=None):
             said = why
         status.update(note=why, force=True)
         time.sleep(WAIT)
-    status.stage('starting')
-    status.update(note='installing vLLM and downloading the model the first time (10-30 minutes)', force=True)
-    print('== the GPU is free: starting the brain (bash serve.sh in %s)' % where, flush=True)
-    # serve.sh's own output goes to a file that's read as it grows: the brain it leaves running in the background
-    # must not hold on to anything of ours
+
+
+def start_brain(where, status, env=None):
+    """bash serve.sh in Phaethon Code's folder, its output shown on the card as it goes. Returns (exit code, last line).
+    serve.sh's own output goes to a file that's read as it grows: the brain it leaves running in the background
+    must not hold on to anything of ours."""
     os.makedirs(os.path.join(HERE, 'logs'), exist_ok=True)
     said_file = os.path.join(HERE, 'logs', 'code-serve.log')
     last, at = '', 0
     with open(said_file, 'w') as out:
-        p = subprocess.Popen(['bash', 'serve.sh'], cwd=where, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        p = subprocess.Popen(['bash', 'serve.sh'], cwd=where, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             env=dict(os.environ, **(env or {})))
 
         def read_on():
             nonlocal last, at
@@ -121,9 +110,36 @@ def main(argv=None):
             read_on()
             time.sleep(1)
         read_on()
-    if p.wait() != 0:
+    return p.wait(), last
+
+
+def stop_brain(where):
+    return subprocess.call(['bash', 'serve.sh', 'stop'], cwd=where)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--stop', action='store_true')
+    a = ap.parse_args(argv)
+    where = repo('code')
+    if a.stop:
+        return subprocess.call(['bash', 'serve.sh', 'stop'], cwd=where)
+    status = S.Status('code', S.CODE_STAGES, fresh=True)
+    status.update(about='Qwen3.8-27B with vLLM · not trained, downloaded', force=True)
+    if brain_alive(where):
+        status.stage('ready')
+        status.done('the brain is ready: cd %s && python3 coder.py --check' % where)
+        print('The brain is already running.', flush=True)
+        return 0
+    status.stage('waiting for the GPU')
+    wait_for_gpu(status)
+    status.stage('starting')
+    status.update(note='installing vLLM and downloading the model the first time (10-30 minutes)', force=True)
+    print('== the GPU is free: starting the brain (bash serve.sh in %s)' % where, flush=True)
+    code, last = start_brain(where, status)
+    if code != 0:
         status.failed(last or 'serve.sh stopped')
-        return p.returncode
+        return code
     status.stage('ready')
     status.done('the brain is ready: cd %s && python3 coder.py --check' % where)
     print('== ready: cd %s && python3 coder.py --check' % where, flush=True)

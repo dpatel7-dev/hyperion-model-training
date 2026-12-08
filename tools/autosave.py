@@ -66,31 +66,33 @@ def unsaved(done_jobs, repo):
     """The files of finished models that aren't saved to repo yet (or changed since)."""
     try:
         with open(os.path.join(S.ROOT, 'uploaded.json')) as f:
-            saved = json.load(f).get(repo, {})
+            every = json.load(f)
     except (OSError, ValueError):
-        saved = {}
+        every = {}
     out = []
     for j in done_jobs:
-        for loc, rem in studio.JOBS[j]['files']:
+        for loc, rem, to in studio.files_of(j):
             p = os.path.join(studio.HERE, loc)
-            if os.path.exists(p) and saved.get(rem) != [os.path.getsize(p), int(os.path.getmtime(p))]:
-                out.append((loc, rem))
+            have = every.get((to or repo).split('/')[-1], {})
+            if have.get(rem) != [os.path.getsize(p), int(os.path.getmtime(p))]:
+                out.append((loc, rem, to))
     return out
 
 
 def once(token, repo, state):
     """One look: save whatever has finished. Returns True when there's nothing left to wait for."""
-    states = {j: studio.job_state(j)[0] for j in studio.TRAINING}
+    states = {j: studio.job_state(j)[0] for j in studio.SAVED}
     going = [j for j, s in states.items() if s in ('running', 'starting')]
     if going:
         state['seen'] = True
-    done = [j for j, s in states.items() if s == 'done']
+    # (Phaethon Code is "done" once it's learned: its card says ready, or stopped if its brain was stopped since)
+    done = [j for j, s in states.items() if s == 'done' or (j == 'code' and s in ('ready', 'stopped') and (S.read('code') or {}).get('state') == 'done')]
     todo = unsaved(done, state.get('repo_id') or repo)
     state['waiting_for'] = going
     if todo:
         ui = Quiet()
         state['state'] = 'saving'
-        sending = {rem for _, rem in todo}
+        sending = {t[1] for t in todo}
         earlier = [f for f in state.get('files', []) if f['rem'] not in sending]   # what it saved before stays shown
         t = threading.Thread(target=studio.hf_upload, args=(ui, token, repo, False, todo), daemon=True)
         t.start()
@@ -107,7 +109,7 @@ def once(token, repo, state):
             write(state)
             return True
         state['saved_jobs'] = sorted(set(state.get('saved_jobs', [])) | set(done))
-        print('saved %s' % ', '.join(rem for _, rem in todo), flush=True)
+        print('saved %s' % ', '.join(t[1] for t in todo), flush=True)
     finished = bool(state.get('seen') and not going)          # (what was done is saved now, too)
     state['state'] = 'done' if finished else 'watching'
     write(state)
@@ -116,7 +118,7 @@ def once(token, repo, state):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--repo', default='hyperion-models')
+    ap.add_argument('--repo', default=studio.LINE['hf']['files'])
     ap.add_argument('--every', type=float, default=EVERY, help='seconds between looks')
     ap.add_argument('--until-done', action='store_true', help=argparse.SUPPRESS)
     a = ap.parse_args(argv)

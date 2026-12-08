@@ -26,7 +26,71 @@ def q_cols(w):
     return _q(w, -2)
 
 
+FAST = False          # set_fast(True): the same multiply, on the GPU's bfloat16 tensor cores (Nyx's Kepler)
+
+
+def set_fast(on=True):
+    global FAST
+    FAST = bool(on)
+
+
+def _int8(x, dim):
+    s = x.detach().abs().amax(dim=dim, keepdim=True) / 127.0
+    s = torch.where(s > 0, s, torch.ones_like(s))
+    return torch.clamp(torch.round(x.detach() / s), -127, 127), s
+
+
+_OUT_DTYPE = {}
+
+
+def _mm32(a, b):
+    """a @ b for bfloat16 a and b holding whole numbers, added up and given back in float32. On a GPU whose PyTorch
+    has mm's out_dtype (2.12 and newer), the bfloat16 tensor cores do it; anywhere else, float32 does (the same
+    numbers, without the speed). A plain bfloat16 matmul would round its answer to bfloat16: not exact."""
+    if a.is_cuda and _OUT_DTYPE.get('ok', True):
+        try:
+            lead = a.shape[:-2]
+            if b.dim() == 2:
+                out = torch.mm(a.reshape(-1, a.shape[-1]), b, out_dtype=torch.float32)
+                return out.reshape(*a.shape[:-1], b.shape[-1])
+            aa, bb = a.reshape(-1, *a.shape[-2:]), b.expand(*lead, *b.shape[-2:]).reshape(-1, *b.shape[-2:])
+            return torch.bmm(aa, bb, out_dtype=torch.float32).reshape(*lead, a.shape[-2], b.shape[-1])
+        except TypeError:
+            _OUT_DTYPE['ok'] = False                   # (an older PyTorch: float32 from now on)
+    return torch.matmul(a.float(), b.float())
+
+
+class _FastQMM(torch.autograd.Function):
+    """q_rows(x) @ q_cols(w), with the int8 values themselves multiplied in bfloat16 (they fit exactly: bfloat16
+    holds every whole number up to 256), added up in float32 (_mm32), then scaled. Gradients go straight through
+    the rounding, as in the slow way, and are worked out in bfloat16 (as mixed-precision training does)."""
+
+    @staticmethod
+    def forward(ctx, x, w):
+        xi, sx = _int8(x, -1)
+        wi, sw = _int8(w, -2)
+        xb, wb = xi.to(torch.bfloat16), wi.to(torch.bfloat16)
+        ctx.save_for_backward(xb, sx, wb, sw)
+        ctx.w2d = w.dim() == 2
+        return _mm32(xb, wb) * sx * sw
+
+    @staticmethod
+    def backward(ctx, g):
+        xb, sx, wb, sw = ctx.saved_tensors
+        gb = g.to(torch.bfloat16)
+        wq = (wb.float() * sw).to(torch.bfloat16)
+        xq = (xb.float() * sx).to(torch.bfloat16)
+        gx = torch.matmul(gb, wq.transpose(-1, -2)).float()
+        if ctx.w2d:
+            gw = torch.matmul(xq.reshape(-1, xq.shape[-1]).t(), gb.reshape(-1, gb.shape[-1])).float()
+        else:
+            gw = torch.matmul(xq.transpose(-1, -2), gb).float()
+        return gx, gw
+
+
 def qmm(x, w):
+    if FAST:
+        return _FastQMM.apply(x, w)
     return q_rows(x) @ q_cols(w)
 
 

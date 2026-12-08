@@ -1,7 +1,8 @@
 """Phaethon's five steps, one after the other, carrying on from where it got to.
 
     python3 train_phaethon/all.py                       # everything (or the rest of it, after a stop)
-    python3 train_phaethon/all.py --base Qwen/Qwen3-4B  # the bigger one
+    python3 train_phaethon/all.py --base Qwen/Qwen3-4B  # another base
+    HYPERION_LINE=nyx python3 train_phaethon/all.py     # Phaethon-Nyx (the studio's --line nyx does this)
     python3 train_phaethon/all.py --fresh               # forget what's done and start again
 
 A step that finished is remembered (out/phaethon/.done-STEP) and not run again; the learning step carries on
@@ -14,6 +15,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from common import lines  # noqa: E402
 from common.status import PHAETHON_STAGES, Status  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -27,8 +29,8 @@ def marker(out, stage):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--base', default='Qwen/Qwen3-1.7B')
-    ap.add_argument('--out', default='out/phaethon')
+    ap.add_argument('--base', default=lines.settings('phaethon')['base'])
+    ap.add_argument('--out', default=lines.out('phaethon'))
     ap.add_argument('--fresh', action='store_true')
     args = ap.parse_args(argv)
     os.makedirs(args.out, exist_ok=True)
@@ -38,7 +40,8 @@ def main(argv=None):
                 os.remove(marker(args.out, stage))
     first = not any(os.path.exists(marker(args.out, s)) for s, _, _ in STEPS)
     status = Status('phaethon', PHAETHON_STAGES, fresh=first and not os.path.exists(os.path.join(args.out, 'lora.pt')))
-    status.update(about='%s · LoRA, int8-aware' % args.base.split('/')[-1], force=True)
+    status.update(about='%s · %s · LoRA, int8-aware%s' % (lines.name('phaethon'), args.base.split('/')[-1],
+                                                          ' · taught by Phaethon Code\'s brain' if lines.settings('phaethon')['teacher'] else ''), force=True)
     for stage, script, takes_base in STEPS:
         if os.path.exists(marker(args.out, stage)):
             print('== %s: done already' % stage, flush=True)
@@ -46,6 +49,8 @@ def main(argv=None):
         cmd = [sys.executable, '-u', os.path.join(HERE, script)]
         if takes_base:
             cmd += ['--base', args.base]
+        cmd += {'make_data.py': ['--out', os.path.join(args.out, 'data')], 'distill.py': ['--out', os.path.join(args.out, 'data', 'general.jsonl')],
+                'sft.py': ['--data', os.path.join(args.out, 'data'), '--out', args.out]}.get(script, ['--out', args.out])
         if script == 'sft.py':
             cmd += ['--resume']                  # carries on from out/phaethon/lora.pt if there is one
         print('== %s: %s' % (stage, ' '.join(cmd[1:])), flush=True)
@@ -62,7 +67,7 @@ def main(argv=None):
             print('== %s failed (exit %d)' % (stage, p.returncode), flush=True)
             return p.returncode
         open(marker(args.out, stage), 'w').close()
-    print('== Phaethon is ready: out/phaethon/', flush=True)
+    print('== %s is ready: %s/' % (lines.name('phaethon'), args.out), flush=True)
     return 0
 
 

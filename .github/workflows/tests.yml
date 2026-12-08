@@ -4,26 +4,38 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      kepler: {description: 'Kepler branch', default: 'main'}
-      hermes: {description: 'Hermes branch', default: 'main'}
-      orion: {description: 'Orion branch', default: 'main'}
-      phaethon: {description: 'Phaethon branch', default: 'main'}
+      kepler: {description: 'Kepler branch (empty: the same name as this one, else main)', default: ''}
+      hermes: {description: 'Hermes branch', default: ''}
+      orion: {description: 'Orion branch', default: ''}
+      phaethon: {description: 'Phaethon branch', default: ''}
 jobs:
   tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with: {path: hyperion-model-training}
+      # each model repo at the branch with this one's name if it has one (a line's pull requests go together), else main
+      - id: refs
+        run: |
+          B="${{ github.head_ref || github.ref_name }}"
+          for r in Kepler Hermes Orion Phaethon Phaetheon-Code; do
+            k=$(echo "$r" | tr 'A-Z-' 'a-z_')
+            if git ls-remote --exit-code --heads "https://github.com/dpatel7-dev/$r" "$B" > /dev/null 2>&1; then ref="$B"; else ref=main; fi
+            echo "$k=$ref" >> "$GITHUB_OUTPUT"
+            echo "$r: $ref"
+          done
       - uses: actions/checkout@v4
-        with: {repository: dpatel7-dev/Kepler, ref: '${{ inputs.kepler || ''main'' }}', path: Kepler}
+        with: {repository: dpatel7-dev/Kepler, ref: '${{ inputs.kepler || steps.refs.outputs.kepler }}', path: Kepler}
       - uses: actions/checkout@v4
-        with: {repository: dpatel7-dev/Hermes, ref: '${{ inputs.hermes || ''main'' }}', path: Hermes}
+        with: {repository: dpatel7-dev/Hermes, ref: '${{ inputs.hermes || steps.refs.outputs.hermes }}', path: Hermes}
       - uses: actions/checkout@v4
-        with: {repository: dpatel7-dev/Orion, ref: '${{ inputs.orion || ''main'' }}', path: Orion}
+        with: {repository: dpatel7-dev/Orion, ref: '${{ inputs.orion || steps.refs.outputs.orion }}', path: Orion}
       - uses: actions/checkout@v4
-        with: {repository: dpatel7-dev/Phaethon, ref: '${{ inputs.phaethon || ''main'' }}', path: Phaethon}
+        with: {repository: dpatel7-dev/Phaethon, ref: '${{ inputs.phaethon || steps.refs.outputs.phaethon }}', path: Phaethon}
+      - uses: actions/checkout@v4
+        with: {repository: dpatel7-dev/Phaetheon-Code, ref: '${{ steps.refs.outputs.phaetheon_code }}', path: Phaetheon-Code}
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
-      - run: python -m pip install numpy pandas tokenizers transformers torch --extra-index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install numpy pandas tokenizers transformers torch peft --extra-index-url https://download.pytorch.org/whl/cpu
       - run: python -m unittest discover -s tests -v
         working-directory: hyperion-model-training

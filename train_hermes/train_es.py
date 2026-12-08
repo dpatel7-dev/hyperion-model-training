@@ -20,6 +20,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
+from common import lines  # noqa: E402
 from common.status import HERMES_STAGES, Status  # noqa: E402
 
 repo('hermes')
@@ -33,16 +34,27 @@ from hermes.skills import SKILLS, run, sizes  # noqa: E402
 _W = {}
 
 
-def _init(skill, like):
+def pilot_sizes(skill, hidden=None):
+    """The pilot's layers: Hermes's own (Primal: 64 x 64, the lander 32 x 32), or wider (Nyx: 128 x 128, the lander
+    half that)."""
+    base = sizes(skill)
+    if not hidden:
+        return base
+    hidden = [max(8, h // 2) for h in hidden] if skill == 'lander' else list(hidden)
+    return (base[0],) + tuple(hidden) + (base[-1],)
+
+
+def _init(skill, like, hidden, wind):
     skills.set_like(like)
-    _W['pilot'] = Pilot(sizes(skill))
+    _W['pilot'] = Pilot(pilot_sizes(skill, hidden))
     _W['eng'] = hyperion_engine.Engine('numpy')
     _W['skill'] = skill
+    _W['wind'] = wind
 
 
 def _score(job):
     flat, worlds, seed = job
-    return evaluate(_W['pilot'], _W['eng'], flat, worlds, seed, 0.0, skill=_W['skill'])[0]
+    return evaluate(_W['pilot'], _W['eng'], flat, worlds, seed, _W['wind'], skill=_W['skill'])[0]
 
 
 class ParallelES(ES):
@@ -61,44 +73,47 @@ class ParallelES(ES):
         return float(np.mean(scores))
 
 
-def check(pilot, eng, skill, n=128):
-    env = run(skill, lambda obs, env: pilot.act(eng, obs), n=n, seed=10 ** 6)
+def check(pilot, eng, skill, n=128, wind=0.0):
+    env = run(skill, lambda obs, env: pilot.act(eng, obs), n=n, seed=10 ** 6, wind=wind)
     return float(env.result().mean()), env.report()
 
 
 def train(skill, args, status=None, last=True):
     status = status or Status('hermes', HERMES_STAGES)
     status.stage(skill, total=args.generations, unit='generations')
-    like = json.load(open(args.like)) if args.like else {}
+    # yours (--like), or the line's wider worlds (Nyx: colder, hotter, cloudier, more damaged parcels)
+    like = json.load(open(args.like)) if args.like else dict(lines.settings('hermes').get('wide', {}).get(skill, {}))
     skills.set_like(like)
+    wind = args.wind if skill == 'lander' else 0.0
     eng = hyperion_engine.Engine('numpy')
     out = os.path.join(args.out, 'hermes-%s.npz' % skill)
-    pilot = Pilot(sizes(skill), seed=args.seed)
+    pilot = Pilot(pilot_sizes(skill, args.hidden), seed=args.seed)
     start, best = 0, -np.inf
     if args.resume and os.path.exists(out):
         pilot, extra = Pilot.load(out)
         start, best = extra.get('generation', 0), extra.get('best', -np.inf)
     else:
-        imitate(pilot, skill, seed=args.seed)
+        imitate(pilot, skill, seed=args.seed, wind=wind)
     es = ParallelES(pilot, args.pairs, args.sigma, args.lr, seed=args.seed + start, skill=skill)
     if args.resume and os.path.exists(out + '.es.npz'):
         es.load_state(np.load(out + '.es.npz'))
-    rule = run(skill, SKILLS[skill].rule, n=128, seed=10 ** 6)
-    status.update(about='%s · %d CPU cores' % (skill, args.workers), step=start, step0=start, force=True)
+    rule = run(skill, SKILLS[skill].rule, n=128, seed=10 ** 6, wind=wind)
+    status.update(about='%s · %s · %s · %d CPU cores' % (lines.name('hermes'), skill, 'x'.join(map(str, pilot.sizes[1:-1])), args.workers),
+                  step=start, step0=start, force=True)
     print('Hermes, %s: the ordinary rule scores %.1f (%s)' % (skill, rule.result().mean(), ', '.join('%s %.2f' % kv for kv in rule.report().items())), flush=True)
     t0 = time.time()
-    with mp.Pool(args.workers, initializer=_init, initargs=(skill, like)) as pool:
+    with mp.Pool(args.workers, initializer=_init, initargs=(skill, like, args.hidden, wind)) as pool:
         for g in range(start, args.generations):
             crowd = es.generation_on(pool, args.worlds, args.seed * 100003 + g)
             status.update(step=g + 1)
             if (g + 1) % args.every == 0 or g + 1 == args.generations:
-                score, rep = check(pilot, eng, skill)
+                score, rep = check(pilot, eng, skill, wind=wind)
                 status.metric(skill, score - float(rule.result().mean()),
                               '%.1f vs the rule\'s %.1f' % (score, rule.result().mean()))
                 print('generation %5d  crowd %7.1f  pilot %7.1f  %s  (%.0f min)' % (
                     g + 1, crowd, score, ', '.join('%s %.2f' % kv for kv in rep.items()), (time.time() - t0) / 60), flush=True)
                 extra = {'generation': g + 1, 'best': max(best, score), 'backend': 'numpy (hyperion-model-training)',
-                         'skill': skill, 'rule': float(rule.result().mean()), 'like': like}
+                         'skill': skill, 'rule': float(rule.result().mean()), 'like': like, 'model': lines.name('hermes'), 'wind': wind}
                 if score > best:
                     best = score
                     pilot.save(out, extra)
@@ -115,20 +130,28 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--skill', default='all', choices=('all',) + tuple(sorted(SKILLS)))
     ap.add_argument('--like', metavar='JSON')
-    ap.add_argument('--generations', type=int, default=600)
-    ap.add_argument('--pairs', type=int, default=16)
-    ap.add_argument('--worlds', type=int, default=24)
-    ap.add_argument('--sigma', type=float, default=0.05)
-    ap.add_argument('--lr', type=float, default=0.03)
+    L = lines.settings('hermes')
+    ap.add_argument('--generations', type=int, default=L['generations'])
+    ap.add_argument('--pairs', type=int, default=L['pairs'])
+    ap.add_argument('--worlds', type=int, default=L['worlds'])
+    ap.add_argument('--sigma', type=float, default=L['sigma'])
+    ap.add_argument('--lr', type=float, default=L['lr'])
+    ap.add_argument('--hidden', type=lambda t: [int(x) for x in t.split(',')], default=L['hidden'],
+                    help='the pilot\'s hidden layers, like 128,128 (default: the line\'s; Primal uses Hermes\'s own)')
+    ap.add_argument('--wind', type=float, default=L['wind'], help='gusts for the lander (Nyx: 1.0)')
     ap.add_argument('--every', type=int, default=25)
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
-    ap.add_argument('--out', default='out/hermes')
+    ap.add_argument('--out', default=lines.out('hermes'))
     ap.add_argument('--resume', action='store_true')
     ap.add_argument('--then', action='store_true', help=argparse.SUPPRESS)       # (more steps follow: all.py)
     ap.add_argument('--seed', type=int, default=0)
     args = ap.parse_args(argv)
     os.makedirs(args.out, exist_ok=True)
     todo = HERMES_STAGES if args.skill == 'all' else [args.skill]
+    missing = [k for k in todo if k not in SKILLS]
+    if missing:
+        raise SystemExit('This Hermes has no %s skill yet. Merge Hermes\'s pull request "Hermes-Nyx: two new skills", '
+                         'then run bash setup.sh again (it updates Hermes).' % ' or '.join(missing))
     status = Status('hermes', HERMES_STAGES)
     try:
         for k, skill in enumerate(todo):

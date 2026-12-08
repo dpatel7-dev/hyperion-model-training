@@ -15,23 +15,24 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import steps  # noqa: E402
+from common import lines  # noqa: E402
 from common.status import KEPLER_STAGES  # noqa: E402
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--out', default='out/kepler')
+    ap.add_argument('--out', default=lines.out('kepler'))
     ap.add_argument('--workers', type=int, default=4, help='processes making practice questions for the GPU')
     ap.add_argument('--fresh', action='store_true')
     a = ap.parse_args(argv)
 
     def learning():
-        cmd = ['train_kepler/train_torch.py', '--workers', str(a.workers)]
+        cmd = ['train_kepler/train_torch.py', '--workers', str(a.workers), '--out', a.out]
         if os.path.exists(os.path.join(a.out, 'last.pt')):
             cmd.append('--resume')
         return cmd
-    return steps.run('kepler', KEPLER_STAGES, [('learning', learning), ('trading base', ['train_kepler/trading_base.py'])],
-                     a.out, a.fresh)
+    return steps.run('kepler', KEPLER_STAGES, [('learning', learning), ('trading base', ['train_kepler/trading_base.py', '--out', a.out])],
+                     a.out, a.fresh, about=lines.name('kepler'))
 
 
 if __name__ == '__main__':

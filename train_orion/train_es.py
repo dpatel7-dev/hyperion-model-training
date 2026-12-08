@@ -19,6 +19,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
+from common import lines  # noqa: E402
 from common.status import ORION_STAGES, Status  # noqa: E402
 
 repo('orion')
@@ -30,21 +31,33 @@ from orion.routes import KINDS, cost, maps, nearest  # noqa: E402
 _W = {}
 
 
-def _init():
-    _W['d'] = Dispatcher()
+def _init(hidden=32):
+    _W['d'] = Dispatcher(hidden=hidden)
     _W['eng'] = hyperion_engine.Engine('numpy')
 
 
-def _init_crew():
+def _init_crew(hidden=32, company=None):
     from orion.crew import Crew
-    _W['c'] = Crew()
+    _W['c'] = Crew(hidden=hidden)
     _W['eng'] = hyperion_engine.Engine('numpy')
+    _W['company'] = company
+
+
+def day(seed, company=None):
+    """A made-up day of jobs. With company (Nyx), some of them are a company's: many people, many jobs."""
+    from orion.crew import made_up
+    if company:
+        r = np.random.default_rng([seed, 7])
+        if r.random() < company['share']:
+            return made_up(seed, int(r.integers(company['people'][0], company['people'][1] + 1)),
+                           int(r.integers(company['jobs'][0], company['jobs'][1] + 1)))
+    return made_up(seed)
 
 
 def _score_crew(job):
-    from orion.crew import made_up, plan, value
+    from orion.crew import plan, value
     flat, seeds = job
-    days = [made_up(s) for s in seeds]
+    days = [day(s, _W.get('company')) for s in seeds]
     return float(np.mean([value(w, q) for w, q in zip(days, plan(days, _W['c'], _W['eng'], _W['c'].weights(flat)))]))
 
 
@@ -72,22 +85,28 @@ class ParallelES(ES):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--generations', type=int, default=None, help='600 for routes, 300 for crews')
-    ap.add_argument('--pairs', type=int, default=24)
-    ap.add_argument('--maps', type=int, default=48, help='maps (or made-up days, for crews) each try is scored on')
-    ap.add_argument('--stops', type=int, default=20)
+    ap.add_argument('--generations', type=int, default=None, help='the line\'s (Primal: 600 for routes, 300 for crews)')
+    ap.add_argument('--pairs', type=int, default=None, help='the line\'s (Primal: 24)')
+    ap.add_argument('--maps', type=int, default=None, help='maps (or made-up days, for crews) each try is scored on (Primal: 48)')
+    ap.add_argument('--stops', type=int, default=None, help='stops a map (Primal: 20, Nyx: 25)')
+    ap.add_argument('--hidden', type=int, default=None, help='the dispatcher\'s hidden layer (Primal: 32, Nyx: 96)')
     ap.add_argument('--kind', default='all', choices=KINDS + ('all', 'crew'))
     ap.add_argument('--sigma', type=float, default=None, help='0.05 for routes, 0.03 for crews')
     ap.add_argument('--lr', type=float, default=None, help='0.02 for routes, 0.004 for crews')
     ap.add_argument('--every', type=int, default=None, help='check every this many generations (25; crews 10)')
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
-    ap.add_argument('--out', default='out/orion')
+    ap.add_argument('--out', default=lines.out('orion'))
     ap.add_argument('--resume', action='store_true')
     ap.add_argument('--then', action='store_true', help=argparse.SUPPRESS)       # (more steps follow: all.py)
     ap.add_argument('--seed', type=int, default=0)
     args = ap.parse_args(argv)
     crews = args.kind == 'crew'
-    args.generations = args.generations or (300 if crews else 600)
+    L = lines.settings('orion')['crews' if crews else 'routes']
+    args.generations = args.generations or L['generations']
+    args.pairs = args.pairs or L['pairs']
+    args.maps = args.maps or L['maps']
+    args.stops = args.stops or lines.settings('orion')['routes']['stops']
+    args.hidden = args.hidden or L['hidden']
     args.sigma = args.sigma if args.sigma is not None else 0.03 if crews else 0.05
     args.lr = args.lr if args.lr is not None else 0.004 if crews else 0.02
     args.every = args.every or (10 if crews else 25)
@@ -103,7 +122,7 @@ def main(argv=None):
 
 def train_routes(args, status):
     out = os.path.join(args.out, 'orion.npz')
-    d, start, best = Dispatcher(seed=args.seed), 0, -1.0
+    d, start, best = Dispatcher(hidden=args.hidden, seed=args.seed), 0, -1.0
     if args.resume and os.path.exists(out):
         d, extra = Dispatcher.load(out)
         start, best = extra.get('generation', 0), extra.get('best', -1.0)
@@ -112,10 +131,11 @@ def train_routes(args, status):
         es.load_state(np.load(out + '.es.npz'))
     eng = hyperion_engine.Engine('numpy')
     held = maps(128, args.stops, args.kind, seed=10 ** 6)
-    status.update(about='routes: %d stops a map (%s) · %d CPU cores' % (args.stops, args.kind, args.workers), step=start, step0=start, force=True)
+    status.update(about='%s · routes: %d stops a map (%s), %d wide · %d CPU cores' % (lines.name('orion'), args.stops, args.kind, d.hidden, args.workers),
+                  step=start, step0=start, force=True)
     print('Orion: %d dispatchers a generation, %d maps of %d stops (%s), on %d cores' % (2 * args.pairs, args.maps, args.stops, args.kind, args.workers), flush=True)
     t0 = time.time()
-    with mp.Pool(args.workers, initializer=_init) as pool:
+    with mp.Pool(args.workers, initializer=_init, initargs=(d.hidden,)) as pool:
         for g in range(start, args.generations):
             crowd = es.generation_on(pool, args.maps, args.stops, args.kind, args.seed * 100003 + g)
             status.update(step=g + 1)
@@ -126,7 +146,8 @@ def train_routes(args, status):
                 status.metric('shorter than nearest-stop', held_gain, '%+.1f%%' % (100 * held_gain))
                 if held_gain > best:
                     best = held_gain
-                    d.save(out, {'generation': g + 1, 'best': best, 'backend': 'numpy (hyperion-model-training)', 'kind': args.kind, 'stops': args.stops})
+                    d.save(out, {'generation': g + 1, 'best': best, 'backend': 'numpy (hyperion-model-training)', 'kind': args.kind, 'stops': args.stops,
+                                 'model': lines.name('orion')})
                     np.savez(out + '.es.npz', **es.state())
     print('saved %s (%+.1f%% shorter than the nearest-stop rule)' % (out, 100 * best))
     status.done('routes %+.1f%% shorter than nearest-stop' % (100 * best), last=not args.then)
@@ -134,12 +155,12 @@ def train_routes(args, status):
 
 def train_crews(args, status):
     try:
-        from orion.crew import Crew, Rule, made_up, plan, value
+        from orion.crew import Crew, Rule, plan, value
     except ImportError:
         raise SystemExit('This Orion has no crews yet. Merge Orion\'s pull request "Orion for any crew\'s day of jobs", '
                          'then run bash setup.sh again (it updates Orion).')
     out = os.path.join(args.out, 'crew.npz')
-    c, start, best = Crew(seed=args.seed), 0, -1.0
+    c, start, best = Crew(hidden=args.hidden, seed=args.seed), 0, -1.0
     if args.resume and os.path.exists(out):
         c, extra = Crew.load(out)
         start, best = extra.get('generation', 0), extra.get('best', -1.0)
@@ -147,13 +168,15 @@ def train_crews(args, status):
     if args.resume and os.path.exists(out + '.es.npz'):
         es.load_state(np.load(out + '.es.npz'))
     eng = hyperion_engine.Engine('numpy')
-    held = [made_up(10 ** 6 + i) for i in range(64)]
+    company = lines.settings('orion')['crews'].get('company')
+    held = [day(10 ** 6 + i, company) for i in range(64)]
     rule = float(np.mean([value(w, q) for w, q in zip(held, plan(held, Rule(), eng))]))
-    status.update(about='crews: made-up days of jobs · %d CPU cores' % args.workers, step=start, step0=start, force=True)
+    status.update(about='%s · crews: made-up days of jobs%s, %d wide · %d CPU cores' % (
+        lines.name('orion'), ', some company-sized' if company else '', c.hidden, args.workers), step=start, step0=start, force=True)
     print('Orion for crews: %d dispatchers a generation, %d made-up days each, on %d cores; the plain rule scores %.3f'
           % (2 * args.pairs, args.maps, args.workers, rule), flush=True)
     t0 = time.time()
-    with mp.Pool(args.workers, initializer=_init_crew) as pool:
+    with mp.Pool(args.workers, initializer=_init_crew, initargs=(c.hidden, company)) as pool:
         for g in range(start, args.generations):
             seeds = [args.seed * 100003 + g * 1000 + i for i in range(args.maps)]
             es.step(lambda tries: pool.map(_score_crew, [(th, seeds) for th in tries]))
@@ -166,10 +189,14 @@ def train_crews(args, status):
                 if mine > best:
                     best = mine
                     c.save(out, {'generation': g + 1, 'best': best, 'rule': rule, 'kind': 'crew',
-                                 'backend': 'numpy (hyperion-model-training)'})
+                                 'backend': 'numpy (hyperion-model-training)', 'model': lines.name('orion')})
                     np.savez(out + '.es.npz', **es.state())
     print('saved %s (%.3f; the plain rule %.3f)' % (out, best, rule))
-    status.done('crews %+.1f%% against the plain rule' % (100 * (best / rule - 1)))
+    summary = 'crews %+.1f%% against the plain rule' % (100 * (best / rule - 1))
+    before = status.s.get('summary') or ''
+    if before.startswith('routes'):                  # (keep the routes' score: the card shows both)
+        summary = before.split(' · crews')[0] + ' · ' + summary
+    status.done(summary)
 
 
 if __name__ == '__main__':

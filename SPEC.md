@@ -90,3 +90,49 @@ files of each model whose status is done and that aren't saved unchanged already
 `out/status/save.json` (the studio draws it), and stops once it has seen training going and none is left. The token is checked (`whoami`) before it's kept, in Hugging Face's
 usual place (mode 600). A file whose size and time haven't changed since it was last saved to that repo
 (`out/status/uploaded.json`) is skipped.
+
+## The lines (`common/lines.py`)
+
+Everything above is **Primal** (the default; files in `out/`). `HYPERION_LINE=nyx` (or `studio.py --line nyx`)
+makes every script take **Nyx**'s settings instead, and keep its files in `out-nyx/` (status in
+`out-nyx/status/`, logs as `logs/nyx-*.log`). Only what's different:
+
+| | Primal | Nyx |
+|---|---|---|
+| Pod | one A100 SXM 80 GB, about 5-6 h | one H200 141 GB, about 12-15 h; 300 GB volume |
+| Kepler | `base.json`, 14.3M; 30,000 steps, batch 128, lr 3e-4, 500 warm-up, checked every 1,000 | `nyx.json`: width 640, 10 heads, 12 layers, MLP 2,560, context 384 (59M); 60,000 steps, batch 192, lr 2.5e-4, 1,500 warm-up, checked every 2,000; **fast int8**: the int8 values (exact in bfloat16) multiplied on the bfloat16 tensor cores and added up in float32 (`torch.mm`/`bmm` with `out_dtype`, PyTorch 2.12 and newer; older ones do it in float32), the scales applied after: the same numbers as float32 int8 maths (tested) |
+| Kepler's trader | 32 wide, 300 generations, 240 markets, 24 a generation, 12 pairs | 96 wide, 900 generations, 720 markets, 48 a generation, 32 pairs |
+| Hermes | 5 skills, Hermes's own sizes (64×64; lander 32×32); 600 generations, 16 pairs, 24 worlds, σ 0.05, Adam 0.03 | 7 skills (adds `ev` and `building`), 128×128 (lander 64×64); 1,200 generations, 24 pairs, 32 worlds, σ 0.04, Adam 0.02; wider worlds (below); lander wind 1.0 |
+| Orion routes | 32 wide, 600 generations, 24 pairs, 20 stops | 96 wide, 1,200 generations, 32 pairs, 25 stops |
+| Orion crews | 32 wide, 300 generations, 24 pairs, made-up days of 2-6 people and 10-35 jobs | 96 wide, 600 generations, 32 pairs; a quarter of the days company-sized: 8-30 people, 40-200 jobs (the 64 check days too) |
+| Phaethon | Qwen3-1.7B; LoRA r32 α64; data 4,000 / 4,000 / 4,000 / 1,000 / 500 / 500, 20% thinking; distill 6,000 by the base model; micro-batch 8 × 4; up to 2,048 tokens; verifier on 2,000 questions (500 held) | Qwen3-8B; LoRA r64 α128; data 12,000 / 12,000 / 12,000 / 3,000 / 1,500 / 1,500, 30% thinking, **plus** 3,000 crews' days (half re-planned), 1,500 charging (30% fleets), 1,500 buildings, 1,000 portfolios; distill 12,000 answered by the teacher (Qwen3.8-27B bf16 through vLLM at 50% of the GPU, 32 at once, thinking off, plain answers only); micro-batch 4 × 8; up to 3,072 tokens; verifier on 1,200 (300 held); also an API copy (`phaethon/hf/`: every Linear on the int8 grid, saved as bfloat16 safetensors for vLLM) |
+| Phaethon Code | Qwen3.8-27B, not trained | learns: MBPP's 974 tasks as projects (a stub and its tests); 2 attempts each by the brain (Qwen3.8-27B bf16, temperature 0.7); kept only if the tests pass unchanged; LoRA r32 α64 on every Linear of the language model (not the vision parts), lr 1e-4, 2 passes, 16 a step, up to 12,288 tokens, loss only on its own turns; then served with the LoRA (`--enable-lora`, model `phaethon-code`) |
+| Hugging Face | `hyperion-models` | `hyperion-nyx`, `phaethon-nyx` (the API copy), `phaethon-code-nyx` (the LoRA) |
+
+Nyx's wider worlds (each world's setting drawn from the range):
+
+| Skill | Settings |
+|---|---|
+| home | mean_out -15-38 °C, swing 2-11, tau 6-24 h, cap 1.2-3.4, peak $0.24-0.60 |
+| battery | soc 5-95%, peak_sun 0.3-9 kW, base 0.2-1.2, evening 1-4.5, peak $0.25-0.65, sell $0.02-0.12 |
+| sorting | damaged 2-20%, fragile 5-35%, no label 1-12% |
+| ev | arrive 14:00-23:00, leave 5:00-10:00, soc 5-70%, cap 30-135 kWh, peak $0.25-0.70, night $0.04-0.20 |
+| building | mean_out -15-38 °C, swing 2-12, size 20-600 kW, people 20-100%, peak $0.12-0.55, demand $0.20-2.00/kW |
+
+## The API (`serve/`)
+
+`serve/handler.py` is a RunPod Serverless worker (CPU is enough) for Kepler, Hermes and Orion of every line and
+the sim; its files come from the Hugging Face repos above. The same limits for everyone, sized for a company:
+
+| | Most |
+|---|---|
+| jobs in a plan or re-plan | 1,000 (and 150 people) |
+| rows to decide at once (`decide`) | 100,000 |
+| cars or buildings in a fleet (`hermes` with `fleet`) | 5,000 |
+| markets in a portfolio | 20 (each up to 20,000 days) |
+| rows in a table (`ask`) | 250,000 |
+| requests in a batch | 50 |
+
+Orion fits in left-out jobs by re-timing only the person a try changes and whoever waits on their jobs (the same
+plan as re-timing everyone): 150 people and 1,000 jobs plan in about 15 s.
+Phaethon-Nyx and Phaethon-Code-Nyx run on RunPod's vLLM workers (`serve/README.md`).

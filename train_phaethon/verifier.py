@@ -23,6 +23,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
+from common import lines  # noqa: E402
 from common.status import PHAETHON_STAGES, Status  # noqa: E402
 
 repo('kepler')
@@ -117,10 +118,10 @@ def ends(model, tok, convs, specs, batch=16):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--out', default='out/phaethon')
-    ap.add_argument('--questions', type=int, default=2000)
+    ap.add_argument('--out', default=lines.out('phaethon'))
+    ap.add_argument('--questions', type=int, default=lines.settings('phaethon')['questions'])
     ap.add_argument('--tries', type=int, default=4)
-    ap.add_argument('--held', type=int, default=500, help='questions kept back to measure on')
+    ap.add_argument('--held', type=int, default=lines.settings('phaethon')['held'], help='questions kept back to measure on')
     ap.add_argument('--steps', type=int, default=2000)
     ap.add_argument('--seed', type=int, default=777)
     args = ap.parse_args(argv)

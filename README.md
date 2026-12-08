@@ -1,35 +1,56 @@
 # hyperion-model-training
 
 This is where Hyperion's models get their **base training**, on a rented GPU pod (RunPod) much faster than the
-Arty. One pod trains them all at once: Kepler and Phaethon on the GPU, Orion and Hermes on its CPU cores. Then
-Phaethon Code's brain can start on the same GPU. Each model then goes back to its own folder and is
-**specialised on Hyperion** (on the Arty, with your own data), which is the part only Hyperion does.
+Arty. One pod trains them all at once: Kepler and Phaethon on the GPU, Orion and Hermes on its CPU cores, then
+Phaethon Code. Each model can then go back to its own folder and be **specialised on Hyperion** (on the Arty,
+with your own data), which is the part only Hyperion does.
 
-| Model | On the pod's | Time | You get | Then, on the Arty |
-|---|---|---|---|---|
-| Kepler (14.3M weights) | GPU | about 2-3 h | `out/kepler/kepler.hyp.npz` | `specialize.py --csv yours.csv --backend board` |
-| Kepler's trading base (656 weights) | CPU, after Kepler | 2 min | `out/kepler/trader-base.npz`, `trader-base-short.npz` | `trade.py learn your-prices.csv --backend board` |
-| Phaethon (1.7B, Qwen3) | GPU | about 4-5 h | `out/phaethon/phaethon.hyp.npz`, `tokenizer.json`, `verifier.npz` | `specialize.py --backend board` (your /good and /bad marks) |
-| Orion (routes, then crews) | CPU cores | about an hour | `out/orion/orion.npz`, `crew.npz` | `train.py --resume --backend board --places my-stops.csv` |
-| Hermes (5 skills) | CPU cores | about an hour | `out/hermes/hermes-home.npz` (and battery, robot, sorting, lander) | `train.py --skill home --resume --backend board --like my-home.json` |
-| Phaethon Code | GPU, once it's free | not trained: 10-30 min to download and start | a coding model ready on the pod | (it runs on a GPU, not the Arty) |
+The models come in **lines**. Each line is the whole family, trained together, and named after it:
 
-Everything here trains the way Hyperion computes: every multiply rounds its inputs to int8 (a scale per row) and
-its weights to int8 (a scale per column), so the weights you download are exactly the ones the chip uses.
+| Line | Names | When | On | Time | Cost |
+|---|---|---|---|---|---|
+| **Primal** | Kepler-Primal, Hermes-Primal, Orion-Primal, Phaethon-Primal, Phaethon-Code-Primal | December 2026 (done) | one A100 SXM (80 GB) | 5-6 h | about $13 |
+| **Nyx** | Kepler-Nyx, Hermes-Nyx, Orion-Nyx, Phaethon-Nyx, Phaethon-Code-Nyx | next | one H200 (141 GB) | 12-15 h | about $50-80 |
+| Aegis | | after Nyx | | | |
 
-## Step by step
+Everyone gets the same models with the same power: a person with one car, one house and a small crew, and a
+company with a fleet, an office block and a field team. There's no smaller "personal" version.
 
-1. **Credit.** On runpod.io, have about **$25** of credit. Everything takes about 5-6 hours on an A100 SXM at
-   $2.19 an hour (about $13), plus whatever time you spend using Phaethon Code afterwards. If the credit runs
-   out, RunPod stops the pod, and the training with it.
+## What Nyx adds
+
+Nyx is bigger, learns for longer, and has new skills (`python3 -m common.lines` lists all of it):
+
+| Model | Primal | Nyx |
+|---|---|---|
+| Kepler | 14.3M weights, 30,000 steps; a 656-weight trader | **59M** weights, 60,000 steps (bfloat16 on the GPU, exactly Hyperion's int8 maths); a 2,000-weight trader. **New:** several markets in one account (`trade.py portfolio`) |
+| Hermes | 5 skills, about 5,000 weights each | **7 skills**, about 20,000 weights each, learned on wider worlds. **New:** charging an electric car or a whole fleet (`ev`), and an office building's heating and cooling, zone by zone (`building`) |
+| Orion | routes and crews, 32 wide | 96 wide, longer. **New:** re-plans the rest of the day when a job runs late or an urgent one comes in, and learns on company-sized days (up to 30 people and 200 jobs) |
+| Phaethon | Qwen3-1.7B, LoRA rank 32 | **Qwen3-8B**, LoRA rank 64, three times the practice, taught by a 27B teacher (Qwen3.8-27B). **New tools:** `plan_jobs`, `charge_plan`, `building_plan`, `portfolio` |
+| Phaethon Code | Qwen3.8-27B, not trained | Qwen3.8-27B that **learns from its own fixes**: it practises on 974 coding tasks, keeps the attempts whose tests passed, and learns from them (a LoRA) |
+
+Everything trains the way Hyperion computes: every multiply rounds its inputs to int8 (a scale per row) and its
+weights to int8 (a scale per column), so the weights you download are exactly the ones the chip uses.
+
+## Before you train Nyx
+
+The pod gets every model's code from GitHub's `main`, so the Nyx pull requests have to be merged first. On
+github.com, merge the pull request called "Nyx" (or similar) in each of these: **Kepler, Hermes, Orion,
+Phaethon, Phaetheon-Code and hyperion-model-training**. (Each one's Actions tab should show a green tick
+first.)
+
+## Training Nyx, step by step
+
+1. **Credit.** On runpod.io, have about **$90** of credit. An H200 costs about $3.60-5.30 an hour depending on
+   the kind (the Deploy page shows it), and Nyx takes about 12-15 hours. If the credit runs out, RunPod stops
+   the pod, and the training with it (it carries on from its last save when you start it again).
 2. **Make the pod.** Go to *Pods* → *Deploy*:
-   - **Pod name:** anything, like `hyperion-training`.
-   - **GPU:** an **A100 SXM** (80 GB), **1** of them.
+   - **Pod name:** anything, like `hyperion-nyx`.
+   - **GPU:** an **H200** (141 GB), **1** of them. Note its price an hour: you'll type it in step 6.
    - **Template:** RunPod's **PyTorch** (any 2.x is fine).
-   - **Container Disk: 50 GB.** Phaethon's starting model and some install caches go there.
-   - **Storage:** where it says "Nothing mounted at the template's path", click **Add volume** and give the
-     pod's own volume **150 GB** at `/workspace` (not a network volume). That's room for the training (about
-     20 GB) and for Phaethon Code's brain (about 75 GB with the program that runs it).
+   - **Container Disk: 80 GB.** The install caches and vLLM go there.
+   - **Storage:** click **Add volume** and give the pod's own volume **300 GB** at `/workspace` (not a
+     network volume). That's room for the teacher (Qwen3.8-27B, 54 GB), Phaethon-Nyx's base (Qwen3-8B,
+     16 GB), its copy for the API, and everything trained.
    - **Deploy Pod.**
 3. **Open a terminal.** When the pod says *Running*, click *Connect* → *Jupyter Lab*, then *File* → *New* →
    *Terminal*.
@@ -40,7 +61,7 @@ its weights to int8 (a scale per column), so the weights you download are exactl
    cd hyperion-model-training
    bash setup.sh
    ```
-   The last line should say which GPU it found. (On a pod you've used before, run `git pull` and
+   The last line should say `GPU: NVIDIA H200`. (On a pod you've used before, run `git pull` and then
    `bash setup.sh` instead of the clone: setup.sh updates the other repos too.)
 5. **Give the pod your Hugging Face token**, so it can save the models by itself as they finish:
    ```
@@ -51,75 +72,86 @@ its weights to int8 (a scale per column), so the weights you download are exactl
    - Paste it at the prompt. Nothing shows while you paste, which is normal. Press Enter.
    - When it asks "Add token as git credential?", type **n** and press Enter.
    - If it says `hf: command not found`, use `huggingface-cli login` instead.
-6. **Open the studio, saving by itself:**
+6. **Open the studio for Nyx, saving by itself.** Use your pod's price from step 2 (here, $3.99):
    ```
-   python3 studio.py --price 2.19 --autosave
+   python3 studio.py --line nyx --price 3.99 --autosave
    ```
-   It shows a card for each model, how the GPU is doing, and what's ready to save. Press **a** to start
-   everything. Kepler and Phaethon train on the GPU while Orion and Hermes use the CPU. Phaethon Code waits,
-   and starts its brain by itself once the GPU is free.
+   The top line says **Nyx**. Press **a** to start everything:
+   - **Kepler-Nyx** and **Phaethon-Nyx** share the GPU. Phaethon-Nyx first starts its 27B teacher, which
+     answers its practice questions, then learns from them.
+   - **Hermes-Nyx** (7 skills) and **Orion-Nyx** use the CPU's cores, alongside.
+   - **Phaethon-Code-Nyx** waits until the GPU is free, then practises on 974 tasks, learns from the fixes that
+     passed, and starts with what it learned.
 
    | Key | Does |
    | --- | --- |
-   | **m** | **the menu**: start everything, start everything from scratch, start or stop one, stop everything, save, the settings (the price, Phaethon's base, the Hugging Face repo) and help |
+   | **m** | **the menu**: start everything, start everything from scratch, start or stop one, stop everything, save, the settings and help |
    | ← → (or 1-5) | choose a card |
    | s / a | start the chosen one / start everything (after a stop, it carries on from its last save) |
    | x | stop the chosen one (it asks first) |
    | l | its whole log (l again to go back) |
-   | u | save the finished models to Hugging Face, in a private repo |
+   | u | save the finished models to Hugging Face, in private repos |
    | ? | what the keys do |
-   | q | close the studio: **training carries on**; open it again any time with `python3 studio.py` |
+   | q | close the studio: **training carries on**; open it again any time with `python3 studio.py --line nyx` |
 
-   Each card shows the step it's on, a progress bar, how long is left, and the number that matters most,
-   with little graphs of how it has moved:
-   - **Kepler:** how many questions it gets exactly right, then its trading base against buying and holding.
-   - **Phaethon:** at the end, how often it's right with one answer and with best-of-4.
-   - **Orion:** how much shorter its routes are than going to the nearest stop, then its crews against the
-     plain rule.
-   - **Hermes:** each skill's score against the ordinary rule.
+   Each card shows the step it's on, a progress bar, how long is left, and the number that matters most
+   (each model against the ordinary rule it has to beat). You can close the browser tab and come back later:
+   the training carries on, on the pod.
+7. **Saving happens by itself.** As each model finishes, its files go to three private Hugging Face repos:
+   **hyperion-nyx** (Kepler, Hermes, Orion and Phaethon's Hyperion files), **phaethon-nyx** (Phaethon-Nyx in
+   the format the API uses) and **phaethon-code-nyx** (what Phaethon-Code-Nyx learned). A "Saving by itself"
+   box shows each file as it goes, and it stops once everything is saved. **u** saves what's finished now.
+8. **Stop paying.** When the saving box says everything is saved, on RunPod's *Pods* page, click the square
+   (stop), then the bin (terminate). Terminating deletes everything on the pod (your models are safe on
+   Hugging Face).
+9. **Use them.** Either on RunPod's API, from anywhere (`serve/README.md`, step by step), or on your own
+   computer (below), or with Helios, which talks to all of them.
 
-   The steps light up as each one finishes: Kepler has 2, Phaethon 5, Orion 2 and Hermes 5. To train
-   everything again from the beginning, use **m** → **Start everything from scratch**. What's there goes
-   aside, into `out/old-…`, so nothing is deleted without you; delete it yourself to free the disk.
-7. **Saving happens by itself.** As each model finishes, its files go to your private Hugging Face repo
-   (`hyperion-models`, unless you change it in the menu). A "Saving by itself" box shows each file as it
-   goes. It keeps working if you close the studio, and it stops once everything is trained and saved. You
-   can also:
-   - turn it on or off in the menu: **m** → **Save by itself as models finish**. If the pod has no token yet,
-     it asks for one;
-   - press **u** to save what's finished right now (only what's new or changed).
-8. **Use Phaethon Code** when its card says **ready**. Open a second terminal (*File* → *New* → *Terminal*):
-   ```
-   cd /workspace/Phaetheon-Code
-   python3 coder.py --check
-   python3 coder.py --project examples/shop --test "python3 -m unittest -q" --attempts 3 "make the tests pass"
-   ```
-   Its own README has the rest. Pressing **x** on its card stops the brain.
-9. **Stop paying.** When the saving box says everything is saved, on RunPod's *Pods* page, click the square (stop), then the bin
-   (terminate). Terminating deletes everything on the pod.
-10. **Later, on any computer**, get the files back from Hugging Face:
-   ```
-   python3 -m pip install -U huggingface_hub
-   hf auth login
-   hf download YOURNAME/hyperion-models --local-dir hyperion-models
-   ```
-   then put each file where its model looks for it:
+**Primal again?** The same steps, with an A100 SXM, 150 GB of volume and `python3 studio.py --price 2.19
+--autosave` (no `--line`: Primal is the default). Its files stay in `out/`, Nyx's in `out-nyx/`.
 
-   | File | Goes in | As |
-   |---|---|---|
-   | `kepler/kepler.hyp.npz` | Kepler's `runs/kepler/` | `best.npz` |
-   | `kepler/trader-base.npz`, `trader-base-short.npz` | Kepler's `runs/kepler/` | (the same names) |
-   | `phaethon/` (all of it) | Phaethon's `runs/phaethon/` | (the same names) |
-   | `orion/orion.npz` | Orion's `runs/orion/` | `best.npz` (plan.py uses it), or keep `orion.npz` for `train.py --resume` |
-   | `orion/crew.npz` | Orion's `runs/orion/` | `crew.npz` (plan.py jobs uses it) |
-   | `hermes/hermes-SKILL.npz` | Hermes's `runs/hermes/` | (the same names: `train.py --skill SKILL --resume` carries on from them) |
+## The sim: every model in a situation
 
-Without the studio, the same things by hand: `nohup python3 train_kepler/all.py > logs/kepler.log 2>&1 &`, and
-the same for `train_phaethon/all.py`, `train_orion/all.py`, `train_hermes/all.py` and `tools/code_brain.py`
-(each all.py runs its model's steps in order and carries on where it got to). Then `tail -f logs/kepler.log`.
+`sim.py` puts every model to work at once, each next to the ordinary rule it has to beat: a winter storm (the
+heating, the battery, the car, the repair crew's day and how it's re-planned when trees come down, the market
+lurching), a heat wave, a market crash, a warehouse rush, a windy landing, an ordinary day, and **a company's
+day** (24 people and 150 jobs, four emergencies before lunch, 40 vans to charge, an office building and a cash
+reserve over three funds).
 
-Hermes and Orion also train on any computer with a few cores, without a GPU: `bash setup.sh`, then
-`python3 train_hermes/train_es.py --skill all` or `python3 train_orion/all.py`.
+```
+python3 sim.py                                              # the situations
+python3 sim.py storm --models hyperion-nyx --line nyx       # your downloaded Nyx files
+python3 sim.py all --api YOUR_ENDPOINT_ID                   # on RunPod's API instead
+```
+
+A model that isn't there is said so, and the ordinary rule runs in its place. The website's sim page runs the
+same thing.
+
+## On your own computer
+
+Get the files from Hugging Face:
+```
+python3 -m pip install -U huggingface_hub
+hf auth login
+hf download YOURNAME/hyperion-nyx --local-dir hyperion-nyx            (or hyperion-models, for Primal)
+```
+then put each file where its model looks for it:
+
+| File | Goes in | As |
+|---|---|---|
+| `kepler/kepler.hyp.npz` | Kepler's `runs/kepler/` | `best.npz` |
+| `kepler/trader-base.npz`, `trader-base-short.npz` | Kepler's `runs/kepler/` | (the same names) |
+| `phaethon/` (all of it) | Phaethon's `runs/phaethon/` | (the same names) |
+| `orion/orion.npz` | Orion's `runs/orion/` | `best.npz` (plan.py uses it), or keep `orion.npz` for `train.py --resume` |
+| `orion/crew.npz` | Orion's `runs/orion/` | `crew.npz` (plan.py jobs uses it) |
+| `hermes/hermes-SKILL.npz` | Hermes's `runs/hermes/` | put it there twice: as `SKILL.npz` (like `ev.npz`: fly.py and Phaethon's tools use it), and with its own name (`train.py --skill SKILL --resume` carries on from it) |
+
+Phaethon-Nyx (8B) and Phaethon-Code-Nyx (27B) need a big GPU: use them on RunPod's API (`serve/README.md`).
+
+Without the studio, the same things by hand: `HYPERION_LINE=nyx nohup python3 train_kepler/all.py >
+logs/nyx-kepler.log 2>&1 &`, and the same for `train_phaethon/all.py`, `train_orion/all.py`,
+`train_hermes/all.py` and `train_code/all.py`. Hermes and Orion also train on any computer with a few cores,
+without a GPU: `bash setup.sh`, then `HYPERION_LINE=nyx python3 train_hermes/all.py`.
 
 ## Checking it works
 
@@ -127,23 +159,25 @@ Hermes and Orion also train on any computer with a few cores, without a GPU: `ba
 python3 -m unittest discover -s tests -v
 ```
 The tests run on an ordinary computer (no GPU) with tiny models: Kepler in PyTorch gives the same numbers as
-Kepler's own numpy code (before and after export), Qwen3 in PyTorch gives the same numbers as Phaethon's numpy
-Qwen3 once exported, the int8-aware LoRA is exactly the folded model, the practice conversations are real, and
-Phaethon writes conversations exactly as Qwen3's own chat template does. GitHub runs them after every push.
+Kepler's own numpy code (and the fast bfloat16 way gives exactly the int8 way's numbers), Qwen3 in PyTorch gives
+the same numbers as Phaethon's numpy Qwen3 once exported, the practice conversations are real, every situation
+in the sim runs, and the API's worker answers every kind of request. GitHub runs them after every push.
 
 ## The files
 
-- `studio.py`: start, watch and save everything from one screen, with a menu
+- `studio.py`: start, watch and save everything from one screen, with a menu (`--line nyx` for Nyx)
+- `common/lines.py`: **the lines** (Primal, Nyx): every model's size and settings, names, and what's new
 - `setup.sh`, `requirements.txt`: getting ready
-- `common/hyperion_quant.py`: Hyperion's int8 maths in PyTorch; `common/paths.py`: finding the model repos
-- `train_kepler/`: `all.py` (its two steps in order), Kepler in PyTorch (`model_torch.py`), its training
-  (`train_torch.py`), and its trading base (`trading_base.py`)
-- `common/status.py`: how a run is going, in a small file the studio reads (out/status/); `common/steps.py`:
-  a model's steps in order, carrying on where it got to
-- `train_phaethon/`: `all.py` (the five steps in order), `make_data.py`, `distill.py`, `sft.py`, `export.py`, `verifier.py`, and `qwen_torch.py`
-  (LoRA with Hyperion's maths, folding, export)
-- `train_orion/`: `all.py` (routes, then crews) and `train_es.py` (their learning, over every core)
-- `train_hermes/`: `all.py` (its five skills in order) and `train_es.py` (its learning, over every core)
-- `tools/code_brain.py`: Phaethon Code's brain, started once the GPU is free (with Phaethon Code's serve.sh)
+- `common/hyperion_quant.py`: Hyperion's int8 maths in PyTorch (and its fast bfloat16 form); `common/paths.py`:
+  finding the model repos; `common/status.py`: how a run is going (`out/status/`, `out-nyx/status/`);
+  `common/steps.py`: a model's steps in order, carrying on where it got to
+- `train_kepler/`: `all.py`, Kepler in PyTorch (`model_torch.py`), its training (`train_torch.py`, sizes in
+  `configs/`), and its trading base (`trading_base.py`)
+- `train_phaethon/`: `all.py` (the five steps in order), `make_data.py`, `distill.py` (with a teacher, for Nyx),
+  `sft.py`, `export.py` (also the API's copy, for Nyx), `verifier.py`, and `qwen_torch.py`
+- `train_code/`: Phaethon-Code-Nyx learning: `tasks.py`, `practice.py`, `learn.py`, `all.py`
+- `train_orion/`, `train_hermes/`: `all.py` and `train_es.py` (their learning, over every core)
+- `tools/code_brain.py`, `tools/teacher.py`: the 27B model on the GPU (Phaethon Code's brain, Phaethon-Nyx's teacher)
 - `tools/autosave.py`: saving each model to Hugging Face by itself, as it finishes
+- `simulator/`, `sim.py`: the sim; `serve/`: RunPod's API (the worker, its Dockerfile, a client)
 - `SPEC.md`: the exact settings
