@@ -95,6 +95,7 @@ LINES = {
                      'data': {'money': 12000, 'tables': 12000, 'company': 12000, 'deliveries': 3000, 'home': 1500, 'missing': 1500, 'think': 0.3,
                               'crews': 3000, 'charging': 1500, 'buildings': 1500, 'portfolios': 1000},
                      'distill': 12000, 'rank': 64, 'alpha': 128, 'lr': 1e-4, 'micro': 4, 'accum': 8, 'most': 3072,
+                     'epochs': 0.4,          # (the first 40% of one pass over its 61,000 practice examples: a whole pass was 13 hours on an H200)
                      'questions': 1200, 'held': 300, 'hf_copy': True},
         'code': {'brain': 'Qwen/Qwen3.8-27B', 'learn': True, 'tasks': 'mbpp', 'attempts': 2, 'rank': 32, 'alpha': 64, 'lr': 1e-4,
                  'epochs': 2, 'most': 12288, 'accum': 16},

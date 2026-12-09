@@ -200,7 +200,7 @@ class Server:
                         reader.start()
                     print('Starting the model: %s' % ' '.join(self.command()), flush=True)
                     self.proc = subprocess.Popen(self.command(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
-                                                 env=dict(os.environ, **self.env))
+                                                 errors='replace', env=dict(os.environ, **self.env))
                     threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
                     threading.Thread(target=self._watch, args=(self.proc, evt, reader), daemon=True).start()
                 except (RuntimeError, OSError, ValueError) as e:

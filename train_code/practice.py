@@ -47,6 +47,15 @@ def plain(messages):
     return out
 
 
+def practice_root():
+    """Where the attempts' folders go. mkdtemp makes it root-only (0700), and the "user" box runs tests as another
+    user, who then can't even get into its work folder: every test fails, whatever was written (Nyx's first practice
+    passed 0 of 185 that way). So others may pass through it (0711), but not list it."""
+    root = tempfile.mkdtemp(prefix='practice-')
+    os.chmod(root, 0o711)
+    return root
+
+
 def attempt(brain, sb, t, steps, work_root):
     """One try at one task, in a copy of its folder. Returns (passed, the conversation, the tools it had)."""
     work = tempfile.mkdtemp(prefix=t['id'] + '-', dir=work_root)
@@ -72,6 +81,7 @@ def main(argv=None):
     ap.add_argument('--steps', type=int, default=24, help='the most tool calls one attempt makes')
     ap.add_argument('--threads', type=int, default=16, help='tasks worked on at once (the brain takes them together)')
     ap.add_argument('--brain', default=os.environ.get('PHAETHON_BRAIN_URL', 'http://127.0.0.1:8000/v1'))
+    ap.add_argument('--give-up-after', type=int, default=40, help='stop if none of the first N tasks pass')
     a = ap.parse_args(argv)
     tasks = [json.loads(ln) for ln in open(os.path.join(a.out, 'tasks.jsonl'))]
     path = os.path.join(a.out, 'practice.jsonl')
@@ -83,13 +93,18 @@ def main(argv=None):
     status.stage('practice', total=len(tasks), unit='tasks')
     brain = Brain(a.brain, temperature=0.7, wait=600)
     sb = box.Sandbox('auto', ask=False)
-    work_root = tempfile.mkdtemp(prefix='practice-')
+    work_root = practice_root()
+    if hasattr(sb, 'reachable') and not sb.reachable(os.path.join(work_root, 'x')):
+        raise SystemExit('The %s box can\'t reach %s: the tests could never pass. Stopping.' % (sb.mode, work_root))
     print('Practising %d tasks (%d passed already) with %s, %d at once, in a %s box' % (len(todo), len(done), brain.model, a.threads, sb.mode),
           flush=True)
     lock, t0 = threading.Lock(), time.time()
-    counts = {'passed': len(done), 'tried': len(done)}
+    counts = {'passed': len(done), 'tried': len(done), 'new': 0, 'new_passed': 0}
+    give_up = threading.Event()
 
     def one(t):
+        if give_up.is_set():
+            return None
         for k in range(a.attempts):
             try:
                 ok, messages, specs = attempt(brain, sb, t, a.steps, work_root)
@@ -105,12 +120,23 @@ def main(argv=None):
 
     with cf.ThreadPoolExecutor(a.threads) as pool:
         for ok in pool.map(one, todo):
+            if ok is None:
+                continue
             counts['tried'] += 1
             counts['passed'] += bool(ok)
+            counts['new'] += 1
+            counts['new_passed'] += bool(ok)
+            if counts['new'] >= a.give_up_after and not counts['new_passed'] and not give_up.is_set():
+                give_up.set()                                # (something's broken, not the model: don't pay for the rest)
+                print('0 of the first %d tasks passed: something is wrong (the box, the brain or its tools), not the '
+                      'tasks. Stopping, so the GPU isn\'t paid for nothing.' % counts['new'], flush=True)
             status.update(step=counts['tried'], note='%d of %d passed (%.0f min)' % (counts['passed'], counts['tried'], (time.time() - t0) / 60))
             if counts['tried'] % 25 == 0:
                 print('%d tried, %d passed (%.0f min)' % (counts['tried'], counts['passed'], (time.time() - t0) / 60), flush=True)
     shutil.rmtree(work_root, ignore_errors=True)
+    if give_up.is_set():
+        status.failed('practice: 0 of the first %d tasks passed (see the log)' % counts['new'])
+        raise SystemExit(1)
     rate = counts['passed'] / max(1, counts['tried'])
     status.metric('practice passed', rate, '%d%%' % round(100 * rate))
     print('passed %d of %d tasks: %s' % (counts['passed'], counts['tried'], path), flush=True)

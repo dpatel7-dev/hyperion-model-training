@@ -80,7 +80,7 @@ def main(argv=None):
     ap.add_argument('--rank', type=int, default=P['rank'])
     ap.add_argument('--alpha', type=int, default=P['alpha'])
     ap.add_argument('--lr', type=float, default=P['lr'])
-    ap.add_argument('--epochs', type=float, default=1.0)
+    ap.add_argument('--epochs', type=float, default=P.get('epochs', 1.0), help='passes over the practice (0.4: the first 40%%)')
     ap.add_argument('--micro', type=int, default=P['micro'])
     ap.add_argument('--accum', type=int, default=P['accum'])
     ap.add_argument('--most', type=int, default=P['most'], help='most tokens in one example')
