@@ -181,8 +181,8 @@ ABOUT = {
               'does': 'Plans: delivery routes, and a crew\'s day of jobs (who does what, and when), and re-plans the rest of '
                       'the day when it changes (new in Nyx).'},
     'phaethon': {'for': 'the one you talk to', 'color': '#f2709a',
-                 'does': 'The one you talk to: it thinks, and uses the others (and a calculator) as its tools. On Aegis it works '
-                       'like an agent: it uses your tools and MCP connectors too.'},
+                 'does': 'The one you talk to: it thinks, and uses the others (and a calculator) as its tools, and in Helios your '
+                       'MCP connectors too.'},
     'code': {'for': 'the coder', 'color': '#c3e88d',
              'does': 'A coding model with hands: it reads your project, edits it and runs your tests until they pass.'},
 }
@@ -235,7 +235,7 @@ NEW = {
     'aether': {'kepler': ['Starts from everything Kepler-Nyx learned, and learns two-thirds as long again',
                           'Its trader practises on 64 markets at once (Nyx: 48)'],
                'hermes': ['Starts from Hermes-Nyx\'s pilots, then flies 4,000 worlds at once on the GPU',
-                          'Learned on Aegis\'s widest worlds: every climate, buildings up to an office block, a stormy landing'],
+                          'Learned on the widest worlds yet: every climate, buildings up to an office block, a stormy landing'],
                'orion': ['Starts from Orion-Nyx, then learns on company days of up to 40 people and 250 jobs',
                          'Routes of up to 30 stops'],
                'phaethon': ['Starts from what Phaethon-Nyx learned, then learns on half as many questions again',

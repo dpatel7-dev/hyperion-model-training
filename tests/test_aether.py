@@ -190,5 +190,12 @@ class Serving(unittest.TestCase):
         self.assertLess(time.time() - t0, 2)                          # asking never waits
 
 
+
+class Hidden(unittest.TestCase):
+    def test_the_public_catalogue_never_says_aegis(self):
+        self.assertNotIn('aegis', json.dumps(lines.catalogue()).lower())
+        self.assertIn('aegis', json.dumps(lines.catalogue(hidden=True)).lower())
+
+
 if __name__ == '__main__':
     unittest.main()
