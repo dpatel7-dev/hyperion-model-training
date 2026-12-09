@@ -113,10 +113,15 @@ def main(argv=None):
     ap.add_argument('--stop-pod', action='store_true', help='stop the pod once everything is saved, or the money runs out')
     ap.add_argument('--repo', default=studio.LINE['hf']['files'])
     ap.add_argument('--every', type=float, default=EVERY)
+    ap.add_argument('--spent', type=float, help='what this pod has cost so far, if it isn\'t starting from nothing '
+                                                '(RunPod shows it); default: counted from when this line\'s training began')
+    ap.add_argument('--fresh', action='store_true', help='count from now (training carried on in a new session, on a new pod)')
     a = ap.parse_args(argv)
     os.makedirs(S.ROOT, exist_ok=True)
     state = read() or {}
-    if not state.get('seconds'):                               # (the first time: count from when training started)
+    if a.fresh or a.spent is not None:
+        state['seconds'] = (a.spent or 0.0) / a.price * 3600.0
+    elif 'seconds' not in state:                               # (the first time: count from when training started)
         began = first_start()
         state['seconds'] = max(0.0, time.time() - began) if began else 0.0
     state.update(most=a.most, price=a.price, stop_pod=a.stop_pod, state='watching', last=time.time(), note='')
