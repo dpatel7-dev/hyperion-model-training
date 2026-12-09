@@ -1,6 +1,9 @@
-"""Train Hermes's skills on a computer with many cores (a RunPod CPU pod, or a mini PC): the same learning as
-Hermes's own train.py (copy the ordinary rule, then evolution strategies, with Hyperion's exact int8 maths),
-with the crowd of pilots spread over every core.
+"""Train Hermes's skills: the same learning as Hermes's own train.py (copy the ordinary rule, then evolution
+strategies, with Hyperion's exact int8 maths), with the whole crowd of pilots flown at once on the GPU (Nyx and
+Aegis), or spread over the CPU's cores (Primal, or with no GPU). Both give the same pilot, bit for bit.
+
+    python3 train_hermes/train_es.py --skill home --device gpu    # the GPU (the default when there is one and the
+                                                                  # line says so); --device cores: the CPU's cores
 
     python3 train_hermes/train_es.py --skill home                 # one skill
     python3 train_hermes/train_es.py --skill all                  # home, battery, robot, sorting, lander in turn
@@ -22,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
 from common import lines  # noqa: E402
 from common.status import HERMES_STAGES, Status  # noqa: E402
+from common import crowd  # noqa: E402
 
 repo('hermes')
 import hyperion_engine  # noqa: E402
@@ -73,6 +77,35 @@ class ParallelES(ES):
         return float(np.mean(scores))
 
 
+class CrowdES(ES):
+    """The same step as ParallelES, with the crowd scored all at once (common/crowd.py)."""
+
+    def generation_crowd(self, flyer, seed):
+        eps = self.rng.standard_normal((self.pairs, self.theta.size))
+        thetas = np.stack([self.theta + sign * self.sigma * e for e in eps for sign in (1, -1)])
+        scores = flyer.scores(thetas, seed)
+        r = ranks(np.array(scores)).reshape(self.pairs, 2)
+        grad = ((r[:, 0] - r[:, 1])[:, None] * eps).sum(0) / (self.pairs * self.sigma)
+        grad -= 0.005 * self.theta
+        self.t += 1
+        self.m = 0.9 * self.m + 0.1 * grad
+        self.v = 0.999 * self.v + 0.001 * grad * grad
+        self.theta += self.lr * (self.m / (1 - 0.9 ** self.t)) / (np.sqrt(self.v / (1 - 0.999 ** self.t)) + 1e-8)
+        self.pilot.set_flat(self.theta)
+        return float(np.mean(scores))
+
+
+def device_for(asked, line_gpu):
+    """'gpu' or 'cores': asked (gpu, cores, or auto: the GPU if the line uses it and there is one)."""
+    if asked == 'gpu':
+        if not crowd.gpu_ready():
+            raise SystemExit('--device gpu, but PyTorch can\'t see a GPU here (try --device cores).')
+        return 'gpu'
+    if asked == 'cores':
+        return 'cores'
+    return 'gpu' if line_gpu and crowd.gpu_ready() else 'cores'
+
+
 def check(pilot, eng, skill, n=128, wind=0.0):
     env = run(skill, lambda obs, env: pilot.act(eng, obs), n=n, seed=10 ** 6, wind=wind)
     return float(env.result().mean()), env.report()
@@ -94,25 +127,29 @@ def train(skill, args, status=None, last=True):
         start, best = extra.get('generation', 0), extra.get('best', -np.inf)
     else:
         imitate(pilot, skill, seed=args.seed, wind=wind)
-    es = ParallelES(pilot, args.pairs, args.sigma, args.lr, seed=args.seed + start, skill=skill)
+    on = device_for(args.device, lines.settings('hermes').get('gpu'))
+    es = (CrowdES if on == 'gpu' else ParallelES)(pilot, args.pairs, args.sigma, args.lr, seed=args.seed + start, skill=skill)
     if args.resume and os.path.exists(out + '.es.npz'):
         es.load_state(np.load(out + '.es.npz'))
     rule = run(skill, SKILLS[skill].rule, n=128, seed=10 ** 6, wind=wind)
-    status.update(about='%s · %s · %s · %d CPU cores' % (lines.name('hermes'), skill, 'x'.join(map(str, pilot.sizes[1:-1])), args.workers),
+    where = 'the GPU, %d worlds at once' % (2 * args.pairs * args.worlds) if on == 'gpu' else '%d CPU cores' % args.workers
+    status.update(about='%s · %s · %s · %s' % (lines.name('hermes'), skill, 'x'.join(map(str, pilot.sizes[1:-1])), where),
                   step=start, step0=start, force=True)
     print('Hermes, %s: the ordinary rule scores %.1f (%s)' % (skill, rule.result().mean(), ', '.join('%s %.2f' % kv for kv in rule.report().items())), flush=True)
     t0 = time.time()
-    with mp.Pool(args.workers, initializer=_init, initargs=(skill, like, args.hidden, wind)) as pool:
+    flyer = crowd.Crowd(skill, pilot.sizes, worlds=args.worlds, wind=wind, backend='gpu') if on == 'gpu' else None
+    with (mp.Pool(args.workers, initializer=_init, initargs=(skill, like, args.hidden, wind)) if on == 'cores' else _NoPool()) as pool:
         for g in range(start, args.generations):
-            crowd = es.generation_on(pool, args.worlds, args.seed * 100003 + g)
+            seed = args.seed * 100003 + g
+            crowd_score = es.generation_crowd(flyer, seed) if on == 'gpu' else es.generation_on(pool, args.worlds, seed)
             status.update(step=g + 1)
             if (g + 1) % args.every == 0 or g + 1 == args.generations:
                 score, rep = check(pilot, eng, skill, wind=wind)
                 status.metric(skill, score - float(rule.result().mean()),
                               '%.1f vs the rule\'s %.1f' % (score, rule.result().mean()))
                 print('generation %5d  crowd %7.1f  pilot %7.1f  %s  (%.0f min)' % (
-                    g + 1, crowd, score, ', '.join('%s %.2f' % kv for kv in rep.items()), (time.time() - t0) / 60), flush=True)
-                extra = {'generation': g + 1, 'best': max(best, score), 'backend': 'numpy (hyperion-model-training)',
+                    g + 1, crowd_score, score, ', '.join('%s %.2f' % kv for kv in rep.items()), (time.time() - t0) / 60), flush=True)
+                extra = {'generation': g + 1, 'best': max(best, score), 'backend': 'numpy (hyperion-model-training, %s)' % on,
                          'skill': skill, 'rule': float(rule.result().mean()), 'like': like, 'model': lines.name('hermes'), 'wind': wind}
                 if score > best:
                     best = score
@@ -124,6 +161,14 @@ def train(skill, args, status=None, last=True):
     if before and not before.startswith(skill):
         summary = before + ' · ' + summary
     status.done(summary, last=last)
+
+
+class _NoPool:
+    def __enter__(self):
+        return None
+
+    def __exit__(self, *a):
+        return False
 
 
 def main(argv=None):
@@ -141,6 +186,8 @@ def main(argv=None):
     ap.add_argument('--wind', type=float, default=L['wind'], help='gusts for the lander (Nyx: 1.0)')
     ap.add_argument('--every', type=int, default=25)
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
+    ap.add_argument('--device', choices=('auto', 'gpu', 'cores'), default='auto',
+                    help='auto (default): the GPU when the line uses it (Nyx, Aegis) and there is one; else the CPU\'s cores')
     ap.add_argument('--out', default=lines.out('hermes'))
     ap.add_argument('--resume', action='store_true')
     ap.add_argument('--then', action='store_true', help=argparse.SUPPRESS)       # (more steps follow: all.py)

@@ -28,9 +28,12 @@ def main(argv=None):
     ap.add_argument('--fresh', action='store_true')
     a = ap.parse_args(argv)
     w = ['--workers', str(a.workers), '--out', a.out, '--resume']
-    return steps.run('orion', ORION_STAGES, [('routes', ['train_orion/train_es.py', '--then'] + w),
-                                             ('crews', ['train_orion/train_es.py', '--kind', 'crew'] + w)], a.out, a.fresh,
-                     about=lines.name('orion'))
+    solver = bool(lines.settings('orion').get('solver'))                 # Aegis: then the route solver, on the GPU
+    todo = [('routes', ['train_orion/train_es.py', '--then'] + w),
+            ('crews', ['train_orion/train_es.py', '--kind', 'crew'] + w + (['--then'] if solver else []))]
+    if solver:
+        todo.append(('solver', ['train_aegis/orion_solver.py', '--out', a.out, '--resume']))
+    return steps.run('orion', ORION_STAGES, todo, a.out, a.fresh, about=lines.name('orion'))
 
 
 if __name__ == '__main__':
