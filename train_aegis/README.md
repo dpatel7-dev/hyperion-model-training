@@ -24,6 +24,10 @@ invite reach it through the website's Aegis gateway (project-site `site_aegis.py
        python3 studio.py --line aegis --autosave
 
    Press **a** to start all three. About 12-18 hours: roughly $50-80. Stop the pod when the studio says they're saved.
+
+   **Watch it from your phone:** in a second terminal on the pod, `python3 dashboard.py --line aegis`. Expose port
+   7860 (your pod > Edit Pod > Expose HTTP Ports), then open the address it prints (it has a secret in it: keep it
+   private). Every model's progress, time left, its numbers, its log, the GPU, and what it has cost so far.
 3. **The hyperion-aegis endpoint** (serve/, built with `AEGIS=1`) runs on a CPU, at cents an hour.
 
 The rest of this page (clusters, fine-tuning the big two) is for later, once Aegis earns its keep.
