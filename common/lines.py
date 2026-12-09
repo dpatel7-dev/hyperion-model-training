@@ -94,12 +94,13 @@ LINES = {
     },
     'aegis': {
         # The budget Aegis (the default): Kepler, Hermes and Orion on one H200 pod for about half a day, and Phaethon's
-        # two as Kimi K3 and GLM-5.3 themselves, paid per use through OpenRouter (no GPU to rent, no waking up).
-        # The cluster training (train_aegis/glm.sh, and K3's routes in train_aegis/README.md) stays there for later.
+        # two as Kimi K3 itself on your own RunPod serverless endpoint (serve/k3): a 2-bit copy (Unsloth's UD-IQ2_XXS,
+        # about 660 GB) on 4 x B300 that only runs while it's answering. One endpoint serves both Phaethon-Aegis and
+        # Phaethon-Code-Aegis. The cluster training (train_aegis/glm.sh, and K3's routes in train_aegis/README.md) is for later.
         'name': 'Aegis', 'out': 'out-aegis', 'when': 'after Nyx', 'hidden': True,
-        'gpu': 'one H200 (Kepler, Hermes, Orion); Phaethon and Phaethon Code pay per use through OpenRouter',
+        'gpu': 'one H200 (Kepler, Hermes, Orion); Phaethon and Phaethon Code: Kimi K3 on 4 x B300, only while answering',
         'price': 3.99, 'hours': '12-18',
-        'cluster': ['phaethon', 'code'],                # not trained by the studio: called through an API (or train_aegis/, later)
+        'cluster': ['phaethon', 'code'],                # not trained by the studio: Kimi K3 as it is (or train_aegis/, later)
         'hf': {'files': 'hyperion-aegis', 'phaethon': 'phaethon-aegis', 'code': 'phaethon-code-aegis'},
         'kepler': {'config': 'aegis', 'steps': 60000, 'batch': 192, 'lr': 2.5e-4, 'warmup': 2000, 'every': 3000, 'fast': True,
                    'trader': {'hidden': 160, 'generations': 1200, 'pool': 960, 'markets': 64, 'pairs': 40},
@@ -113,13 +114,16 @@ LINES = {
                   # the route solver: attention over every stop, learned on the GPU (train_aegis/orion_solver.py)
                   'solver': {'dim': 192, 'layers': 4, 'heads': 12, 'stops': [20, 50], 'kinds': ['tsp', 'cvrp', 'deliveries'],
                              'steps': 20000, 'batch': 64, 'lr': 1e-4, 'every': 1000}},
-        'phaethon': {'base': 'moonshotai/Kimi-K3', 'api': {'provider': 'openrouter', 'model': 'moonshotai/kimi-k3'},
+        'phaethon': {'base': 'moonshotai/Kimi-K3',
+                     # how it runs today: serve/k3 (llama.cpp) on a RunPod serverless endpoint, scale to zero
+                     'k3': {'worker': 'serve/k3', 'repo': 'unsloth/Kimi-K3-GGUF', 'quant': 'UD-IQ2_XXS', 'gpus': 4, 'gpu': 'B300',
+                            'fallback': '8 x H200', 'idle': 60, 'timeout': 900, 'slots': 4, 'ctx': 65536},
                      'trainer': 'miles', 'mode': 'lora', 'rank': 64, 'alpha': 128, 'lr': 2e-5,
                      'epochs': 2, 'most': 32768, 'gpus': 64, 'smoke': 'Kimi-K3-4layer', 'hf_copy': True,
                      'serve': {'gpus': 8, 'gpu': 'B300', 'tool_parser': 'kimi_k3', 'reasoning_parser': 'kimi_k3'},
                      'data': {'money': 20000, 'tables': 20000, 'company': 20000, 'deliveries': 6000, 'home': 3000, 'missing': 3000,
                               'crews': 6000, 'charging': 3000, 'buildings': 3000, 'portfolios': 3000, 'think': 0.5, 'mcp': 20000}},
-        'code': {'brain': 'zai-org/GLM-5.3', 'api': {'provider': 'openrouter', 'model': 'z-ai/glm-5.3'},
+        'code': {'brain': 'zai-org/GLM-5.3', 'k3': 'phaethon',     # today: the same Kimi K3 endpoint as Phaethon-Aegis
                  'learn': True, 'trainer': 'megatron-swift', 'tasks': 'mbpp', 'attempts': 4, 'rank': 64,
                  'alpha': 128, 'lr': 2e-5, 'epochs': 2, 'most': 65536, 'gpus': 16, 'train_from': 'zai-org/GLM-5.3-BF16',
                  'serve': {'gpus': 8, 'gpu': 'B200', 'tool_parser': 'glm47', 'reasoning_parser': 'glm47'}},
