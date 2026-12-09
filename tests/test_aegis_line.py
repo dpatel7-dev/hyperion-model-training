@@ -88,6 +88,60 @@ if __name__ == '__main__':
     unittest.main()
 
 
+class Gateway(unittest.TestCase):
+    """improve.chat against a pretend Aegis gateway that queues Kimi K3 jobs (202, then a job to check)."""
+
+    def serve(self, plan):
+        import http.server
+        import threading
+        seen = self.seen = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def reply(self):
+                n = int(self.headers.get('Content-Length') or 0)
+                body = json.loads(self.rfile.read(n)) if n else None
+                seen.append((self.command, self.path, body))
+                code, out = plan.pop(0)
+                data = json.dumps(out).encode()
+                self.send_response(code)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(data)))
+                if code in (202, 503):
+                    self.send_header('Retry-After', '1')
+                self.end_headers()
+                self.wfile.write(data)
+            do_GET = do_POST = reply
+
+        srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return 'http://127.0.0.1:%d/aegis/v1' % srv.server_address[1]
+
+    JOB = {'id': 'k3-job-1', 'object': 'chat.completion.job', 'status': 'IN_QUEUE', 'poll': '/aegis/v1/chat/jobs/k3-job-1', 'retry': 1}
+    DONE = {'choices': [{'message': {'role': 'assistant', 'content': 'Kimi K3 here.'}}]}
+
+    def test_it_waits_for_a_queued_answer(self):
+        url = self.serve([(202, self.JOB), (202, self.JOB), (200, self.DONE)])
+        got = I.chat(url, 'aeg_x', 'phaethon-aegis', [{'role': 'user', 'content': 'hi'}], [], wait=60)
+        self.assertEqual(got['content'], 'Kimi K3 here.')
+        self.assertEqual([(m, p) for m, p, _ in self.seen],
+                         [('POST', '/aegis/v1/chat/completions'), ('GET', '/aegis/v1/chat/jobs/k3-job-1'),
+                          ('GET', '/aegis/v1/chat/jobs/k3-job-1')])
+        self.assertIs(self.seen[0][2]['quick'], False)        # practice never takes the quick stand-in's answer
+
+    def test_a_failed_job_is_asked_again(self):
+        url = self.serve([(202, self.JOB), (502, {'error': 'failed'}), (200, self.DONE)])
+        import unittest.mock as mock
+        with mock.patch('time.sleep'):
+            got = I.chat(url, 'aeg_x', 'phaethon-aegis', [{'role': 'user', 'content': 'hi'}], [], wait=60)
+        self.assertEqual(got['content'], 'Kimi K3 here.')
+        self.assertEqual([m for m, _, _ in self.seen], ['POST', 'GET', 'POST'])
+
+
 class Endpoint(unittest.TestCase):
     """The API answers for Aegis only as the Aegis endpoint."""
 
