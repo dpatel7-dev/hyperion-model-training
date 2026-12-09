@@ -4,4 +4,5 @@ __pycache__/
 .DS_Store
 logs/
 out-nyx/
+out-aegis/
 logs/

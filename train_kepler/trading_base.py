@@ -89,6 +89,7 @@ def main(argv=None):
     ap.add_argument('--only', choices=[b[0] for b in BASES], help='just one of the two')
     ap.add_argument('--out', default=lines.out('kepler'))
     ap.add_argument('--seed', type=int, default=0)
+    ap.add_argument('--then', action='store_true', help=argparse.SUPPRESS)       # (more steps follow: Aegis's quant)
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
     todo = [b for b in BASES if not a.only or b[0] == a.only]
@@ -99,7 +100,7 @@ def main(argv=None):
     results = [learn(name, choices, a, eng, status, k * a.generations) for k, (name, choices, _) in enumerate(todo)]
     before = status.s.get('summary')
     said = 'trading base on made-up markets: %s' % results[0] if results[0] else 'trading bases ready'
-    status.done((before + ' · ' if before and 'trading' not in before else '') + said)
+    status.done((before + ' · ' if before and 'trading' not in before else '') + said, last=not a.then)
     print(eng.report())
 
 

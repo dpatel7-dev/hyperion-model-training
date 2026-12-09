@@ -40,8 +40,8 @@ class Lines(unittest.TestCase):
         self.assertEqual(lines.out('kepler', 'primal'), os.path.join('out', 'kepler'))   # Primal's files stay where they were
         self.assertEqual(lines.out('kepler', 'nyx'), os.path.join('out-nyx', 'kepler'))
         cat = lines.catalogue()
-        self.assertEqual(len(cat['models']), len(lines.LINES) * len(lines.FAMILY))
-        self.assertEqual({m['line'] for m in cat['models']}, set(lines.LINES))
+        self.assertEqual(len(cat["models"]), len(lines.public()) * len(lines.FAMILY))          # (Aegis is hidden)
+        self.assertEqual({m["line"] for m in cat["models"]}, set(lines.public()))
 
     def test_primal_is_as_it_was_and_nyx_is_bigger(self):
         P, N = lines.LINES['primal'], lines.LINES['nyx']

@@ -24,6 +24,7 @@ def main(argv=None):
     ap.add_argument('--out', default=lines.out('kepler'))
     ap.add_argument('--workers', type=int, default=4, help='processes making practice questions for the GPU')
     ap.add_argument('--fresh', action='store_true')
+    ap.add_argument('--markets', help='Aegis: a folder of your markets\' prices for the quant (one CSV each: date,close[,volume])')
     a = ap.parse_args(argv)
 
     def learning():
@@ -31,8 +32,11 @@ def main(argv=None):
         if os.path.exists(os.path.join(a.out, 'last.pt')):
             cmd.append('--resume')
         return cmd
-    return steps.run('kepler', KEPLER_STAGES, [('learning', learning), ('trading base', ['train_kepler/trading_base.py', '--out', a.out])],
-                     a.out, a.fresh, about=lines.name('kepler'))
+    quant = bool(lines.settings('kepler').get('quant'))                  # Aegis: then the quant, on the GPU
+    todo = [('learning', learning), ('trading base', ['train_kepler/trading_base.py', '--out', a.out] + (['--then'] if quant else []))]
+    if quant:
+        todo.append(('quant', ['train_aegis/kepler_quant.py', '--out', a.out, '--resume'] + (['--csv', a.markets] if a.markets else [])))
+    return steps.run('kepler', KEPLER_STAGES, todo, a.out, a.fresh, about=lines.name('kepler'))
 
 
 if __name__ == '__main__':

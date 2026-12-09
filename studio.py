@@ -49,6 +49,7 @@ LINE = lines.get()
 NYX = lines.current() != 'primal'
 LOGS = 'logs/' if not NYX else 'logs/%s-' % lines.current()
 LEARNS_CODE = bool(LINE['code'].get('learn'))
+CLUSTER = list(LINE.get('cluster', []))          # Aegis: Phaethon and Phaethon Code train on GPU clusters (train_aegis/)
 
 
 def _o(job, name):
@@ -59,7 +60,8 @@ JOBS = {
     'kepler': {'name': lines.name('kepler'), 'color': '#8c8cff', 'for': lines.ABOUT['kepler']['for'], 'log': LOGS + 'kepler.log',
                'files': [(_o('kepler', 'kepler.hyp.npz'), 'kepler/kepler.hyp.npz'),
                          (_o('kepler', 'trader-base.npz'), 'kepler/trader-base.npz'),
-                         (_o('kepler', 'trader-base-short.npz'), 'kepler/trader-base-short.npz')]},
+                         (_o('kepler', 'trader-base-short.npz'), 'kepler/trader-base-short.npz'),
+                         (_o('kepler', 'quant.pt'), 'kepler/quant.pt'), (_o('kepler', 'quant-report.json'), 'kepler/quant-report.json')]},
     'phaethon': {'name': lines.name('phaethon'), 'color': '#f2709a', 'for': lines.ABOUT['phaethon']['for'], 'log': LOGS + 'phaethon.log',
                  'files': [(_o('phaethon', 'phaethon.hyp.npz'), 'phaethon/phaethon.hyp.npz'), (_o('phaethon', 'tokenizer.json'), 'phaethon/tokenizer.json'),
                            (_o('phaethon', 'verifier.npz'), 'phaethon/verifier.npz'), (_o('phaethon', 'report.json'), 'phaethon/report.json'),
@@ -67,7 +69,8 @@ JOBS = {
                  # Nyx: its Hugging Face copy, in a repo of its own (vLLM serves it from there, on RunPod's API)
                  'folders': [(_o('phaethon', 'hf'), '', 'phaethon')] if LINE['phaethon'].get('hf_copy') else []},
     'orion': {'name': lines.name('orion'), 'color': '#5fd3c6', 'for': lines.ABOUT['orion']['for'], 'log': LOGS + 'orion.log',
-              'files': [(_o('orion', 'orion.npz'), 'orion/orion.npz'), (_o('orion', 'crew.npz'), 'orion/crew.npz')]},
+              'files': [(_o('orion', 'orion.npz'), 'orion/orion.npz'), (_o('orion', 'crew.npz'), 'orion/crew.npz'),
+                        (_o('orion', 'solver.pt'), 'orion/solver.pt')]},
     'hermes': {'name': lines.name('hermes'), 'color': '#ffb36b', 'for': lines.ABOUT['hermes']['for'], 'log': LOGS + 'hermes.log',
                'files': [(_o('hermes', 'hermes-%s.npz' % k), 'hermes/hermes-%s.npz' % k) for k in S.HERMES_STAGES]},
     'code': {'name': lines.name('code'), 'color': '#c3e88d', 'log': LOGS + 'code.log',
@@ -76,9 +79,15 @@ JOBS = {
              'folders': [(_o('code', 'lora'), '', 'code')] if LEARNS_CODE else []},
 }
 ORDER = ['kepler', 'phaethon', 'orion', 'hermes', 'code']
-TRAINING = ['kepler', 'phaethon', 'orion', 'hermes']
-SAVED = TRAINING + (['code'] if LEARNS_CODE else [])          # the models that make files to save
-if NYX:
+TRAINING = [j for j in ['kepler', 'phaethon', 'orion', 'hermes'] if j not in CLUSTER]
+SAVED = TRAINING + (['code'] if LEARNS_CODE and 'code' not in CLUSTER else [])          # the models that make files to save
+if CLUSTER:
+    HINT = {'kepler': 'About 12 hours: a calculator 3x Nyx\'s, its trading base, then the quant on the GPU.',
+            'phaethon': 'Kimi K3 trains on a GPU cluster, not here: see train_aegis/README.md.',
+            'orion': 'Routes and crews on the CPU\'s cores (company days up to 400 jobs), then the solver on a GPU: about 14 hours.',
+            'hermes': 'Seven skills, each flown on 32,000 worlds at once on the GPU: about a day.',
+            'code': 'GLM-5.3 trains on a GPU cluster, not here: see train_aegis/README.md.'}
+elif NYX:
     HINT = {'kepler': 'About 3 hours on this GPU (bfloat16), then about half an hour for its trading base.',
             'phaethon': 'About 7-8 hours: its teacher answers first, then it learns (Qwen3-8B), then its checks.',
             'orion': 'About 4-5 hours on the CPU\'s cores (company-sized days too): it runs alongside the others.',
@@ -735,6 +744,8 @@ def start(job, base=None):
     state, _ = job_state(job)
     if state in ('running', 'starting'):
         return '%s is already going.' % JOBS[job]['name']
+    if job in CLUSTER:
+        return '%s trains on a GPU cluster (train_aegis/README.md).' % JOBS[job]['name']
     if job == 'kepler':
         cmd = [sys.executable, '-u', 'train_kepler/all.py']
         again = os.path.exists(os.path.join(HERE, _o('kepler', 'last.pt')))

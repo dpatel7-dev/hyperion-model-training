@@ -28,6 +28,14 @@ room or robot), 5,000 in a fleet, 20 markets in a portfolio.
 
 Its trained files come from your private Hugging Face repos, with the HF_TOKEN you give the endpoint (a "Read"
 token): hyperion-models (Primal) and hyperion-nyx (Nyx), under HF_USER (dpateldev7).
+
+The Aegis endpoint is this same image with HYPERION_AEGIS=1 (only the website's Aegis gateway calls it, with your
+key). Only there does the line "aegis" exist, with three more things to do:
+    {"input": {"do": "solve", "line": "aegis", "stops": [[x, y], ...], "kind": "cvrp", "demand": [...], "capacity": 30}}
+                                                                    Orion-Aegis's route solver (or "map": an Orion map)
+    {"input": {"do": "quant", "line": "aegis", "prices": {"fund A": "date,close\\n...", ...}}}   Kepler-Aegis's shares
+    {"input": {"do": "candidates"}}                                 new versions waiting for the owner (the admin page asks)
+and "version" (on any Aegis request) uses an approved version's files instead of the first ones.
 """
 import json
 import os
@@ -42,34 +50,81 @@ from common import lines  # noqa: E402
 
 HF_USER = os.environ.get('HF_USER', 'dpateldev7')
 KEEP = os.environ.get('HYPERION_FILES') or ('/runpod-volume/hyperion' if os.path.isdir('/runpod-volume') else os.path.join(tempfile.gettempdir(), 'hyperion'))
-WANT = ['kepler/*.npz', 'hermes/hermes-*.npz', 'orion/*.npz']
+WANT = ['kepler/*.npz', 'hermes/hermes-*.npz', 'orion/*.npz', 'kepler/quant.pt', 'orion/solver.pt']
+AEGIS = os.environ.get('HYPERION_AEGIS') == '1'          # the Aegis endpoint (hidden): only there is the aegis line served
+SERVES = [lid for lid, L in lines.LINES.items() if AEGIS or not L.get('hidden')]
+VERSION = __import__('re').compile(r'[a-z0-9][a-z0-9.-]{2,60}')
 MOST = {'jobs': 1000, 'people': 150, 'days': 20000, 'rows': 250000, 'observe': 100000, 'fleet': 5000, 'markets': 20, 'batch': 50,
         'files': 20, 'file_bytes': 8 * 1024 * 1024}
 _models, _lock = {}, threading.Lock()
 
 
-def files(line, fetch=None):
-    """This line's trained files (Kepler, Hermes, Orion), downloaded once from Hugging Face and kept."""
-    where = os.path.join(KEEP, line)
+def files(line, fetch=None, version=None):
+    """This line's trained files (Kepler, Hermes, Orion), downloaded once from Hugging Face and kept. version: an
+    approved new version (Aegis), from its own branch of the repo."""
+    where = os.path.join(KEEP, line + ('@' + version if version else ''))
     if os.path.isdir(where) and any(os.scandir(where)):
         return where
     repo = '%s/%s' % (HF_USER, lines.get(line)['hf']['files'])
     if fetch is None:
         from huggingface_hub import snapshot_download as fetch
     t0 = time.time()
-    fetch(repo_id=repo, local_dir=where, allow_patterns=WANT, token=os.environ.get('HF_TOKEN') or None)
+    extra = {'revision': version} if version else {}
+    fetch(repo_id=repo, local_dir=where, allow_patterns=WANT, token=os.environ.get('HF_TOKEN') or None, **extra)
     print('%s: got %s in %.0f s' % (line, repo, time.time() - t0), flush=True)
     return where
 
 
-def models(line):
+def models(line, version=None):
     from simulator.models import Models
-    if line not in lines.LINES:
-        raise ValueError('There\'s no line called "%s" (the lines: %s).' % (line, ', '.join(lines.LINES)))
+    if line not in SERVES:
+        raise ValueError('There\'s no line called "%s" (the lines: %s).' % (line, ', '.join(SERVES)))
+    if version is not None and (not AEGIS or not VERSION.fullmatch(str(version))):
+        raise ValueError('version: only on Aegis, and like phaethon-aegis-v2.')
+    key = line + ('@' + version if version else '')
     with _lock:
-        if line not in _models:
-            _models[line] = Models(files(line), line)
-        return _models[line]
+        if key not in _models:
+            _models[key] = Models(files(line, version=version), line)
+        return _models[key]
+
+
+_extra = {}
+
+
+def extra(line, version, what):
+    """Aegis's GPU models, for answering (on this endpoint's CPU, or its GPU if it has one): the solver or the quant."""
+    key = (line, version, what)
+    with _lock:
+        if key not in _extra:
+            import torch
+            dev = 'cuda' if torch.cuda.is_available() else 'cpu'
+            where = files(line, version=version)
+            if what == 'solver':
+                from train_aegis import orion_solver as mod
+                path = os.path.join(where, 'orion', 'solver.pt')
+            else:
+                from train_aegis import kepler_quant as mod
+                path = os.path.join(where, 'kepler', 'quant.pt')
+            if not os.path.exists(path):
+                raise LookupError('%s isn\'t trained yet.' % ('Orion-Aegis\'s solver' if what == 'solver' else 'Kepler-Aegis\'s quant'))
+            _extra[key] = (mod, mod.load(path, dev)[0], dev)
+        return _extra[key]
+
+
+def candidates():
+    """New versions waiting for the owner's approval (train_aegis/improve.py propose lists them)."""
+    from huggingface_hub import hf_hub_download
+    repo = '%s/%s' % (HF_USER, lines.LINES['aegis']['hf']['files'])
+    try:
+        path = hf_hub_download(repo, 'candidates.json', token=os.environ.get('HF_TOKEN') or None, force_download=True,
+                               local_dir=os.path.join(KEEP, 'candidates'))
+    except Exception as e:
+        if 'EntryNotFound' in type(e).__name__ or '404' in str(e):
+            return []
+        raise LookupError('couldn\'t read %s/candidates.json: %s' % (repo, str(e)[:200]))
+    with open(path, encoding='utf-8') as f:
+        got = json.load(f)
+    return [c for c in got if isinstance(c, dict) and VERSION.fullmatch(str(c.get('version', '')))]
 
 
 def _csv(text, most, what):
@@ -79,11 +134,63 @@ def _csv(text, most, what):
     return text
 
 
+def _solve(a, line, version):
+    """Orion-Aegis's route solver, on a day given as stops (or an Orion map's fields)."""
+    if line != 'aegis':
+        raise ValueError('"solve" is Orion-Aegis\'s.')
+    import numpy as np
+    try:
+        xy = np.asarray(a.get('stops'), float)
+    except (TypeError, ValueError):
+        xy = np.zeros(0)
+    if xy.ndim != 2 or xy.shape[1] != 2 or not 3 <= len(xy) <= MOST['jobs'] + 1:
+        raise ValueError('stops: [[x, y], ...], the depot first, then 2 to %d stops.' % MOST['jobs'])
+    mod, model, dev = extra(line, version, 'solver')
+    from orion.routes import Map
+    m = Map(len(xy) - 1, 'tsp', 0)
+    m.xy = xy
+    m.dist = np.sqrt(((xy[:, None] - xy[None]) ** 2).sum(-1))
+    if a.get('demand') is not None:
+        m.demand = np.asarray(a['demand'], int)
+        m.capacity = int(a.get('capacity') or 10 ** 9)
+        if len(m.demand) != len(xy):
+            raise ValueError('demand: one number for each stop (0 for the depot).')
+    m.vans = int(a.get('vans') or 1)
+    t0 = time.time()
+    route, c = mod.solve(model, m, device=dev)
+    return {'route': route, 'length': round(float(m.length(route)), 6), 'cost': round(float(c), 6), 'missing': m.missing(route),
+            'model': lines.name('orion', line), 'version': version, 'solve_seconds': round(time.time() - t0, 3)}
+
+
+def _quant(a, line, version):
+    """Kepler-Aegis's quant: today's share of the money for each market (long, short, the rest in cash)."""
+    if line != 'aegis':
+        raise ValueError('"quant" is Kepler-Aegis\'s.')
+    import csv
+    import io
+    prices = a.get('prices')
+    if not isinstance(prices, dict) or not 2 <= len(prices) <= MOST['markets'] * 5:
+        raise ValueError('prices: {"name": "date,close\\n...", ...}: 2 to %d markets.' % (MOST['markets'] * 5))
+    mod, model, dev = extra(line, version, 'quant')
+    closes, vols = {}, {}
+    for name, text in prices.items():
+        rows = list(csv.DictReader(io.StringIO(_csv(text, MOST['days'], 'days'))))
+        keys = {k.lower(): k for k in (rows[0] if rows else {})}
+        if 'close' not in keys:
+            raise ValueError('%s: a CSV with a "close" column, oldest first.' % name)
+        closes[str(name)[:60]] = [float(r[keys['close']]) for r in rows]
+        if 'volume' in keys:
+            vols[str(name)[:60]] = [float(r[keys['volume']] or 0) for r in rows]
+    shares = mod.allocate(model, closes, vols if len(vols) == len(closes) else None, device=dev)
+    return {'shares': shares, 'cash': round(1 - sum(abs(v) for v in shares.values()), 4), 'model': lines.name('kepler', line),
+            'version': version, 'note': 'A model\'s view from past prices, not advice; paper-trade it first.'}
+
+
 def handle(job):
     """One request: job['input'] -> the answer (a dict). Errors are answers too: {'error': ...}."""
     a = job.get('input') or {}
     do = a.get('do', 'list')
-    line = str(a.get('line') or 'nyx').lower()
+    line = str(a.get('line') or ('aegis' if AEGIS else 'nyx')).lower()
     t0 = time.time()
     try:
         out = _do(do, a, line)
@@ -98,22 +205,33 @@ def _do(do, a, line):
     from simulator import parts
     from simulator.run import run
     from simulator.situations import SITUATIONS
+    if line not in SERVES:                                    # (before anything: Aegis isn't here unless this is its endpoint)
+        raise ValueError('There\'s no line called "%s" (the lines: %s).' % (line, ', '.join(SERVES)))
     if do in ('tools', 'tool'):
         return _phaethon_tool(do, a, line)
+    if do == 'candidates':
+        if not AEGIS:
+            raise ValueError('"do" can be: list, sim, hermes, decide, plan, replan, trade, portfolio, ask or batch.')
+        return {'candidates': candidates()}
     if do == 'list':
         here = {}
-        for lid in lines.LINES:
+        for lid in SERVES:
             try:
                 here[lid] = models(lid).has()
             except Exception as e:                           # (a line that isn't trained yet, or no token)
                 here[lid] = {'error': str(e)[:200]}
-        return {'catalogue': lines.catalogue(), 'here': here,
+        return {'catalogue': lines.catalogue(hidden=AEGIS), 'here': here,
                 'situations': {k: {'name': s['name'], 'story': s['story']} for k, s in SITUATIONS.items()}}
-    if line in lines.LINES and do in ('hermes', 'decide'):           # (before fetching anything: a skill the line hasn't got)
+    version = a.get('version') if line == 'aegis' else None
+    if line in SERVES and do == 'solve':
+        return _solve(a, line, version)
+    if line in SERVES and do == 'quant':
+        return _quant(a, line, version)
+    if line in SERVES and do in ('hermes', 'decide'):           # (before fetching anything: a skill the line hasn't got)
         have = lines.settings('hermes', line)['skills']
         if str(a.get('skill', 'home')) not in have:
             raise ValueError('%s\'s skills are %s.' % (lines.name('hermes', line), ', '.join(have)))
-    m = models(line)
+    m = models(line, version)
     if do == 'sim':
         return run(str(a.get('situation', 'ordinary')), m, seed=int(a.get('seed') or 1))
     if do == 'batch':
@@ -229,6 +347,9 @@ def _phaethon_tool(do, a, line):
     with tempfile.TemporaryDirectory() as t:
         tools = Tools(t, models_)
         if do == 'tools':
+            if line == 'aegis':                               # (Aegis's Phaethon: connectors, and asking before changing things)
+                from train_aegis.phaethon_data import SYSTEM as AEGIS_SYSTEM
+                return {'system': AEGIS_SYSTEM, 'tools': tools.specs(), 'line': line}
             return {'system': SYSTEM, 'tools': tools.specs(), 'line': line}
         sent = a.get('files') or {}
         if not isinstance(sent, dict) or len(sent) > MOST['files']:
