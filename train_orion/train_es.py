@@ -19,7 +19,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
-from common import lines  # noqa: E402
+from common import buildoff, lines  # noqa: E402
 from common.status import ORION_STAGES, Status  # noqa: E402
 
 repo('orion')
@@ -126,6 +126,11 @@ def train_routes(args, status):
     if args.resume and os.path.exists(out):
         d, extra = Dispatcher.load(out)
         start, best = extra.get('generation', 0), extra.get('best', -1.0)
+    elif buildoff.start_file('orion', 'orion.npz'):
+        was = Dispatcher.load(buildoff.start_file('orion', 'orion.npz'))[0]
+        if getattr(was, 'hidden', None) == args.hidden:
+            d = was
+            buildoff.say('orion', '(routes) starts from the earlier line\'s')
     es = ParallelES(d, args.pairs, args.sigma, args.lr, seed=args.seed + start)
     if args.resume and os.path.exists(out + '.es.npz'):
         es.load_state(np.load(out + '.es.npz'))
@@ -164,6 +169,11 @@ def train_crews(args, status):
     if args.resume and os.path.exists(out):
         c, extra = Crew.load(out)
         start, best = extra.get('generation', 0), extra.get('best', -1.0)
+    elif buildoff.start_file('orion', 'crew.npz'):
+        was = Crew.load(buildoff.start_file('orion', 'crew.npz'))[0]
+        if getattr(was, 'hidden', None) == args.hidden:
+            c = was
+            buildoff.say('orion', '(crews) starts from the earlier line\'s')
     es = ES(c, args.pairs, args.sigma, args.lr, seed=args.seed + start)
     if args.resume and os.path.exists(out + '.es.npz'):
         es.load_state(np.load(out + '.es.npz'))

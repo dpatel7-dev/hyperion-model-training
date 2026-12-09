@@ -16,6 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import lines  # noqa: E402
+from common import buildoff  # noqa: E402
 from common.status import PHAETHON_STAGES, Status  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -33,6 +34,7 @@ def main(argv=None):
     ap.add_argument('--out', default=lines.out('phaethon'))
     ap.add_argument('--fresh', action='store_true')
     args = ap.parse_args(argv)
+    buildoff.ensure('phaethon')                     # (a line that builds off another: what it starts from)
     os.makedirs(args.out, exist_ok=True)
     if args.fresh:
         for stage, _, _ in STEPS:

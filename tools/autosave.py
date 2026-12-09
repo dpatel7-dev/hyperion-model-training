@@ -79,9 +79,12 @@ def unsaved(done_jobs, repo):
     return out
 
 
-def once(token, repo, state):
-    """One look: save whatever has finished. Returns True when there's nothing left to wait for."""
+def once(token, repo, state, everything=False):
+    """One look: save whatever has finished (everything: every model's files as they are now, finished or not).
+    Returns True when there's nothing left to wait for."""
     states = {j: studio.job_state(j)[0] for j in studio.SAVED}
+    if everything:
+        states = {j: 'done' for j in states}
     going = [j for j, s in states.items() if s in ('running', 'starting')]
     if going:
         state['seen'] = True
@@ -110,7 +113,7 @@ def once(token, repo, state):
             return True
         state['saved_jobs'] = sorted(set(state.get('saved_jobs', [])) | set(done))
         print('saved %s' % ', '.join(t[1] for t in todo), flush=True)
-    finished = bool(state.get('seen') and not going)          # (what was done is saved now, too)
+    finished = bool((state.get('seen') or everything) and not going)       # (what was done is saved now, too)
     state['state'] = 'done' if finished else 'watching'
     write(state)
     return finished
@@ -121,6 +124,7 @@ def main(argv=None):
     ap.add_argument('--repo', default=studio.LINE['hf']['files'])
     ap.add_argument('--every', type=float, default=EVERY, help='seconds between looks')
     ap.add_argument('--until-done', action='store_true', help=argparse.SUPPRESS)
+    ap.add_argument('--now', action='store_true', help='save every model\'s files as they are now, once (the spending guard uses this)')
     a = ap.parse_args(argv)
     os.makedirs(S.ROOT, exist_ok=True)
     state = {'state': 'watching', 'repo': a.repo, 'files': [], 'started': time.time()}
@@ -132,7 +136,7 @@ def main(argv=None):
         return 1
     write(state)
     print('Saving to Hugging Face by itself (%s), as each model finishes.' % a.repo, flush=True)
-    while not once(token, a.repo, state):
+    while not once(token, a.repo, state, everything=a.now):
         time.sleep(a.every)
     if state['state'] == 'failed':
         print(state.get('error'), flush=True)

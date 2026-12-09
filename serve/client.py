@@ -5,6 +5,8 @@
     python3 serve/client.py ENDPOINT sim storm        # every Nyx model in a winter storm
     python3 serve/client.py ENDPOINT ask "Dinner was $84.50 plus an 18% tip, split 3 ways. How much each?"
     python3 serve/client.py PHAETHON_ENDPOINT chat "What should I check before a long drive in the snow?"
+    python3 serve/client.py ENDPOINT wake             # peachytime: start it loading now (any endpoint of yours)
+    python3 serve/client.py ENDPOINT peachytime       # how its wake is going: the stage, and how long it took
 
 In Python:
 
@@ -80,6 +82,15 @@ class Hyperion:
     def list(self):
         return self.run(do='list')
 
+    def peachytime(self):
+        """How waking up is going: stage, progress, seconds, ready (and ready_after, once it is)."""
+        return self.run(do='peachytime')
+
+    def wake(self, hold=180):
+        """peachytime: start it loading now (don't wait for it), and keep it awake up to `hold` seconds, or until it
+        has answered a real request. Returns the wake's job id."""
+        return _post(self.base + '/run', {'input': {'do': 'peachytime', 'hold': int(hold)}}, self.key, 60).get('id')
+
     def sim(self, situation, line='nyx', seed=1):
         return self.run(do='sim', situation=situation, line=line, seed=seed)
 
@@ -144,6 +155,11 @@ def main(argv=None):
         h = Hyperion(endpoint)
         if what == 'list':
             out = h.list()
+        elif what == 'peachytime':
+            out = h.peachytime()
+        elif what == 'wake':
+            print('Waking it up (job %s): ask "peachytime" to see how it\'s going.' % h.wake(int(rest[0]) if rest else 180))
+            return 0
         elif what == 'sim':
             r = h.sim(rest[0] if rest else 'ordinary', line=rest[1] if len(rest) > 1 else 'nyx')
             sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

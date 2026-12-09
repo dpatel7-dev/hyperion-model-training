@@ -27,6 +27,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -41,18 +42,31 @@ NUM = re.compile(r'-?\d[\d,]*\.?\d*')
 
 # ── talking to a model ──────────────────────────────────────────────────────────────────────────────────────────────
 def chat(url, key, model, messages, tools, wait=1800):
-    """One answer from an OpenAI-style address. Waits (and retries) while an on-demand model wakes up."""
-    body = json.dumps({'model': model, 'messages': messages, 'tools': tools, 'max_tokens': 4096, 'temperature': 0.6}).encode()
+    """One answer from an OpenAI-style address. Waits (and retries) while an on-demand model wakes up.
+
+    The Aegis gateway may answer 202 (a queued Kimi K3 job): then it checks the job until the answer is ready. It asks
+    for Kimi K3 itself ("quick": false), never the quick stand-in, so practice only keeps the real model's answers."""
+    body = json.dumps({'model': model, 'messages': messages, 'tools': tools, 'max_tokens': 4096, 'temperature': 0.6,
+                       'quick': False}).encode()
     end = time.time() + wait
+    head = {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key}
+    ask = urllib.request.Request(url.rstrip('/') + '/chat/completions', data=body, method='POST', headers=head)
+    req = ask
     while True:
-        req = urllib.request.Request(url.rstrip('/') + '/chat/completions', data=body, method='POST',
-                                     headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key})
         try:
             with urllib.request.urlopen(req, timeout=300) as r:
-                return json.loads(r.read())['choices'][0]['message']
+                got = json.loads(r.read())
+                if r.status == 202 and got.get('poll'):
+                    if time.time() > end:
+                        raise RuntimeError('%s: still not answered after %d s' % (url, wait))
+                    time.sleep(max(1, min(60, int(r.headers.get('Retry-After') or got.get('retry') or 10))))
+                    req = urllib.request.Request(urllib.parse.urljoin(url, got['poll']), headers=head)
+                    continue
+                return got['choices'][0]['message']
         except urllib.error.HTTPError as e:
-            if e.code in (502, 503, 504, 429) and time.time() < end:
+            if (e.code in (502, 503, 504, 429) or (e.code == 404 and req is not ask)) and time.time() < end:
                 time.sleep(int(e.headers.get('Retry-After') or 30))
+                req = ask                                    # a failed or forgotten job: ask again from the start
                 continue
             raise RuntimeError('%s said %d: %s' % (url, e.code, e.read(300).decode('utf-8', 'replace')))
 

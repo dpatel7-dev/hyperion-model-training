@@ -20,6 +20,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import lines  # noqa: E402
+from common import buildoff  # noqa: E402
 from common import status as S  # noqa: E402
 from common.paths import repo  # noqa: E402
 from tools import code_brain  # noqa: E402
@@ -47,6 +48,7 @@ def main(argv=None):
     ap.add_argument('--out', default=lines.out('code'))
     ap.add_argument('--fresh', action='store_true')
     a = ap.parse_args(argv)
+    buildoff.ensure('code')                         # (a line that builds off another: what it starts from)
     os.makedirs(a.out, exist_ok=True)
     stages = S.CODE_LEARN_STAGES
     if a.fresh:

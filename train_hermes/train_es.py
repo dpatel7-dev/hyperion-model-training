@@ -23,7 +23,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
-from common import lines  # noqa: E402
+from common import buildoff, lines  # noqa: E402
 from common.status import HERMES_STAGES, Status  # noqa: E402
 from common import crowd  # noqa: E402
 
@@ -126,7 +126,13 @@ def train(skill, args, status=None, last=True):
         pilot, extra = Pilot.load(out)
         start, best = extra.get('generation', 0), extra.get('best', -np.inf)
     else:
-        imitate(pilot, skill, seed=args.seed, wind=wind)
+        init = buildoff.start_file('hermes', 'hermes-%s.npz' % skill)
+        was = Pilot.load(init)[0] if init else None
+        if was is not None and list(was.sizes) == list(pilot.sizes):
+            pilot = was
+            buildoff.say('hermes', '(%s) starts from the earlier line\'s pilot' % skill)
+        else:
+            imitate(pilot, skill, seed=args.seed, wind=wind)
     on = device_for(args.device, lines.settings('hermes').get('gpu'))
     es = (CrowdES if on == 'gpu' else ParallelES)(pilot, args.pairs, args.sigma, args.lr, seed=args.seed + start, skill=skill)
     if args.resume and os.path.exists(out + '.es.npz'):

@@ -1,0 +1,30 @@
+# The cheaper Kimi K3: Unsloth's 2-bit copy (about 660 GB) on 4 B300s, with llama.cpp's server, serve/llm/handler.py
+# and peachytime (LLM_PRESET=kimi-k3-2bit). The full Kimi K3 (the default) is serve/llm/Dockerfile instead. Build it
+# from the repo's top folder:
+#
+#     docker build -f serve/llm/Dockerfile.llama -t YOU/hyperion-k3-2bit .
+#
+# or let RunPod build it from GitHub (Dockerfile path serve/llm/Dockerfile.llama).
+# If llama.cpp's main branch can't load Kimi K3 yet, build from the branch Unsloth's Kimi K3 guide names:
+#     --build-arg LLAMA_CPP_REF=that-branch (and LLAMA_CPP_REPO=its repo)
+
+FROM nvidia/cuda:12.9.1-devel-ubuntu24.04 AS build
+ARG LLAMA_CPP_REPO=https://github.com/ggml-org/llama.cpp
+ARG LLAMA_CPP_REF=master
+RUN apt-get update && apt-get install -y --no-install-recommends git cmake build-essential ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN git clone --depth 1 --branch "$LLAMA_CPP_REF" "$LLAMA_CPP_REPO" /src
+# 90: H200 / H100, 100: B200, 103: B300
+RUN cmake -S /src -B /src/build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="90;100;103" -DLLAMA_CURL=OFF -DCMAKE_BUILD_TYPE=Release \
+ && cmake --build /src/build --target llama-server -j"$(nproc)"
+
+FROM nvidia/cuda:12.9.1-runtime-ubuntu24.04
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip libgomp1 ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN pip3 install --no-cache-dir --break-system-packages runpod huggingface_hub hf_transfer
+COPY --from=build /src/build/bin/ /opt/llama/
+ENV PATH=/opt/llama:$PATH LD_LIBRARY_PATH=/opt/llama:$LD_LIBRARY_PATH LLAMA_SERVER=/opt/llama/llama-server \
+    HF_HUB_ENABLE_HF_TRANSFER=1 PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY peachytime /app/peachytime
+COPY serve/llm/handler.py /app/serve/llm/handler.py
+ENV LLM_PRESET=kimi-k3-2bit
+CMD ["python3", "-u", "/app/serve/llm/handler.py"]

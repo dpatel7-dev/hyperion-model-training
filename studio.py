@@ -82,11 +82,17 @@ ORDER = ['kepler', 'phaethon', 'orion', 'hermes', 'code']
 TRAINING = [j for j in ['kepler', 'phaethon', 'orion', 'hermes'] if j not in CLUSTER]
 SAVED = TRAINING + (['code'] if LEARNS_CODE and 'code' not in CLUSTER else [])          # the models that make files to save
 if CLUSTER:
-    HINT = {'kepler': 'About 12 hours: a calculator 3x Nyx\'s, its trading base, then the quant on the GPU.',
-            'phaethon': 'Kimi K3 trains on a GPU cluster, not here: see train_aegis/README.md.',
-            'orion': 'Routes and crews on the CPU\'s cores (company days up to 400 jobs), then the solver on a GPU: about 14 hours.',
-            'hermes': 'Seven skills, each flown on 32,000 worlds at once on the GPU: about a day.',
-            'code': 'GLM-5.3 trains on a GPU cluster, not here: see train_aegis/README.md.'}
+    HINT = {'kepler': 'About 14-20 hours on this GPU: the 160M calculator, its trading base, then the quant across 48 markets.',
+            'phaethon': 'The full Kimi K3, on your own RunPod endpoint (serve/llm): nothing to train here (train_aegis/README.md).',
+            'orion': 'Routes and crews on the CPU\'s cores (company days up to 250 jobs), then the solver on the GPU: about 20-30 hours.',
+            'hermes': 'Seven skills, pilots 512 wide, each flown on 24,000 worlds at once on the GPU: about 10-15 hours.',
+            'code': 'The same Kimi K3 endpoint as Phaethon-Aegis: nothing to train here (train_aegis/README.md).'}
+elif LINE.get('builds_off') or os.environ.get('HYPERION_FROM'):
+    HINT = {'kepler': 'Starts from the earlier line\'s Kepler: about 2 hours on this GPU, then its trading base.',
+            'phaethon': 'Starts from what the earlier Phaethon learned: about 5-6 hours (teacher, learning, checks).',
+            'orion': 'Starts from the earlier Orion: about 3-4 hours on the CPU\'s cores (company days up to 250 jobs).',
+            'hermes': 'Starts from the earlier pilots: about 3-4 hours, 4,000 worlds at once on the GPU.',
+            'code': 'Starts from what the earlier Phaethon Code learned: about 4 hours, once Phaethon is done.'}
 elif NYX:
     HINT = {'kepler': 'About 3 hours on this GPU (bfloat16), then about half an hour for its trading base.',
             'phaethon': 'About 7-8 hours: its teacher answers first, then it learns (Qwen3-8B), then its checks.',
@@ -484,7 +490,10 @@ def draw_main(c, ui):
     if starts:
         hours = (time.time() - min(starts)) / 3600
         right.append(('running %s' % nice_time(hours * 3600), INK))
-        if ui.price:
+        guard = guard_state()
+        if guard and guard.get('spent') is not None:
+            right.append(('≈ $%.2f so far · stops at $%.0f' % (guard['spent'], guard.get('most', 0)), AMBER))
+        elif ui.price:
             right.append(('≈ $%.2f so far' % (hours * ui.price), AMBER))
     width = sum(len(t) for t, _ in right) + 3 * max(0, len(right) - 1)
     x = w - 2 - width
@@ -745,7 +754,7 @@ def start(job, base=None):
     if state in ('running', 'starting'):
         return '%s is already going.' % JOBS[job]['name']
     if job in CLUSTER:
-        return '%s trains on a GPU cluster (train_aegis/README.md).' % JOBS[job]['name']
+        return '%s is Kimi K3 as it is, on its own RunPod endpoint: nothing to train here (train_aegis/README.md).' % JOBS[job]['name']
     if job == 'kepler':
         cmd = [sys.executable, '-u', 'train_kepler/all.py']
         again = os.path.exists(os.path.join(HERE, _o('kepler', 'last.pt')))
@@ -832,6 +841,31 @@ def stop_saver():
                 json.dump(st, f)
         except OSError:
             pass
+
+
+def guard_state():
+    try:
+        with open(os.path.join(HERE, S.ROOT, 'guard.json')) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def start_guard(most, price, stop_pod=False, repo=None):
+    """The spending guard (tools/guard.py): stops the training, saves it, and (if asked) stops the pod at `most` dollars."""
+    if not most or not price:
+        return ''
+    st = guard_state()
+    if st and st.get('state') == 'watching' and alive(st.get('pid')):
+        return ''
+    os.makedirs(os.path.join(HERE, 'logs'), exist_ok=True)
+    log = open(os.path.join(HERE, LOGS + 'guard.log'), 'a')
+    log.write('\n== %s: guarding $%.2f\n' % (time.strftime('%Y-%m-%d %H:%M'), most))
+    log.flush()
+    cmd = [sys.executable, '-u', 'tools/guard.py', '--most', str(most), '--price', str(price)] + (['--stop-pod'] if stop_pod else []) + \
+        (['--repo', repo] if repo else [])
+    subprocess.Popen(cmd, cwd=HERE, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+    return 'It stops itself at $%.0f%s.' % (most, ', and stops the pod' if stop_pod else '')
 
 
 def stop_all():
@@ -968,6 +1002,7 @@ class UI:
         self.price, self.base, self.busy = price, base, False
         self.repo = repo or LINE['hf']['files']
         self.menu, self.upload, self.forget_token = 0, None, False
+        self.most, self.stop_pod = LINE.get('most'), False
         self.autosave = False
         self.term = sys.stdout
         self.gpu = Gpu()
@@ -998,7 +1033,7 @@ class UI:
         elif k == '\x1b[D':
             self.sel = (self.sel - 1) % len(ORDER)
         elif k in ('s', '\r', '\n'):
-            self.say(start(job, self.base), GREEN)
+            self.say((start(job, self.base) + ' ' + start_guard(self.most, self.price, self.stop_pod, self.repo)).strip(), GREEN)
         elif k == 'a':
             self.start_all()
         elif k == 'x':
@@ -1032,7 +1067,7 @@ class UI:
             self.ask = {'prompt': 'Train everything again from the start? What\'s running stops, and what\'s been made moves to out/old-… (y / n)',
                         'text': '', 'then': 'scratch', 'yn': True}
         elif what == 'start1':
-            self.say(start(job, self.base), GREEN)
+            self.say((start(job, self.base) + ' ' + start_guard(self.most, self.price, self.stop_pod, self.repo)).strip(), GREEN)
         elif what == 'stop1':
             self.ask = {'prompt': 'Stop %s? (y / n)' % JOBS[job]['name'], 'text': '', 'then': 'stop', 'job': job, 'yn': True}
         elif what == 'stopall':
@@ -1061,6 +1096,7 @@ class UI:
         said = ' '.join(start(j, self.base) for j in ORDER)
         if self.autosave:
             said += ' ' + start_saver(self.repo)
+        said += ' ' + start_guard(self.most, self.price, self.stop_pod, self.repo)
         self.say(said.strip(), GREEN)
 
     def switch_autosave(self):
@@ -1091,7 +1127,8 @@ class UI:
         try:
             os.makedirs(os.path.join(HERE, S.ROOT), exist_ok=True)
             with open(os.path.join(HERE, S.ROOT, 'studio.json'), 'w') as f:
-                json.dump({'price': self.price, 'base': self.base, 'repo': self.repo, 'autosave': self.autosave}, f)
+                json.dump({'price': self.price, 'base': self.base, 'repo': self.repo, 'autosave': self.autosave, 'most': self.most,
+                           'stop_pod': self.stop_pod, 'from': os.environ.get('HYPERION_FROM') or None}, f)
         except OSError:
             pass
 
@@ -1181,8 +1218,18 @@ def main(argv=None):
     ap.add_argument('--base', help='Phaethon\'s base model (default: the line\'s, %s)' % LINE['phaethon']['base'])
     ap.add_argument('--autosave', action='store_true', help='save each model to Hugging Face by itself as it finishes '
                                                             '(run hf auth login first)')
+    ap.add_argument('--most', type=float, help='the most this pod may cost, in dollars: then it stops the training, saves it, '
+                                               'and (with --stop-pod) stops the pod (Aegis: %s)' % LINE.get('most', 'none'))
+    ap.add_argument('--stop-pod', action='store_true', help='stop the pod by itself once everything is trained and saved '
+                                                            '(or the money runs out), so it never sits there costing money')
+    ap.add_argument('--from', dest='frm', choices=sorted(lines.LINES), help='start every model from that line\'s saved models '
+                                                                          '(an Aether update: --from aether)')
     args = ap.parse_args(argv)
     os.chdir(HERE)
+    if LINE.get('lts'):
+        print('%s is %s %s kept exactly as it is: there\'s nothing to train. Tag it with: python3 tools/lts.py --line %s' % (
+            LINE['name'], lines.LINES[LINE['lts']['of']]['name'], LINE['lts']['version'], LINE['lts']['of']))
+        return 1
     keep = os.path.join(S.ROOT, 'studio.json')
     saved = {}
     try:
@@ -1191,8 +1238,17 @@ def main(argv=None):
         pass
     price = args.price if args.price is not None else saved.get('price')
     base = args.base or saved.get('base')
+    frm = args.frm or saved.get('from')
+    if frm:
+        os.environ['HYPERION_FROM'] = frm                     # (every model this studio starts builds off that line)
     ui = UI(price, base, saved.get('repo'))
     ui.autosave = bool(args.autosave or saved.get('autosave'))
+    ui.most = args.most if args.most is not None else saved.get('most', LINE.get('most'))
+    ui.stop_pod = bool(args.stop_pod or saved.get('stop_pod'))
+    if ui.most and not price:
+        print('To stop at $%.0f, the studio needs the pod\'s price an hour: add --price (RunPod shows it on your pod).' % ui.most)
+    if ui.most and price and any(job_state(j)[0] in ('running', 'starting') for j in TRAINING):
+        start_guard(ui.most, price, ui.stop_pod, ui.repo)     # (training's already going: make sure the guard is too)
     if args.autosave and not hf_token():
         print('To save by itself, give this pod your Hugging Face token first: hf auth login')
         return 1
