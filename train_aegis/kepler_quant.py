@@ -366,7 +366,7 @@ def main(argv=None):
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()
-        status.update(step=step + 1, loss=float(loss))
+        status.update(step=step + 1, loss=loss.item())
         if (step + 1) % a.every == 0 or step + 1 == total:
             q, eq, mo = check_made_up(model, a.assets, a.window, cost, dev)
             report['made_up'] = {'sharpe': round(q, 3), 'equal_sharpe': round(eq, 3), 'momentum_sharpe': round(mo, 3)}

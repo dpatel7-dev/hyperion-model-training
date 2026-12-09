@@ -104,7 +104,7 @@ class Endpoint(unittest.TestCase):
     def test_public_endpoint_doesnt_know_aegis(self):
         h = self.load(False)
         self.assertNotIn('aegis', h.SERVES)
-        for do in ('solve', 'quant', 'hermes', 'candidates'):
+        for do in ('solve', 'quant', 'hermes', 'candidates', 'tools', 'tool', 'sim', 'batch'):
             got = h.handle({'input': {'do': do, 'line': 'aegis'}})
             self.assertIn('error', got)
             self.assertNotIn('Aegis', got['error'])            # not even its name

@@ -205,6 +205,8 @@ def _do(do, a, line):
     from simulator import parts
     from simulator.run import run
     from simulator.situations import SITUATIONS
+    if line not in SERVES:                                    # (before anything: Aegis isn't here unless this is its endpoint)
+        raise ValueError('There\'s no line called "%s" (the lines: %s).' % (line, ', '.join(SERVES)))
     if do in ('tools', 'tool'):
         return _phaethon_tool(do, a, line)
     if do == 'candidates':
@@ -345,6 +347,9 @@ def _phaethon_tool(do, a, line):
     with tempfile.TemporaryDirectory() as t:
         tools = Tools(t, models_)
         if do == 'tools':
+            if line == 'aegis':                               # (Aegis's Phaethon: connectors, and asking before changing things)
+                from train_aegis.phaethon_data import SYSTEM as AEGIS_SYSTEM
+                return {'system': AEGIS_SYSTEM, 'tools': tools.specs(), 'line': line}
             return {'system': SYSTEM, 'tools': tools.specs(), 'line': line}
         sent = a.get('files') or {}
         if not isinstance(sent, dict) or len(sent) > MOST['files']:
