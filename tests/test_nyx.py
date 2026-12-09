@@ -3,6 +3,7 @@ Numpy only (the PyTorch parts are in test_nyx_torch.py)."""
 import http.server
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -346,3 +347,16 @@ class CodeTasks(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class OddBytes(unittest.TestCase):
+    """Nyx's Phaethon stopped once because a log line was cut in the middle of a letter (vLLM's banner): whatever
+    reads another program's output as text must replace a broken letter, not stop."""
+
+    def test_readers_replace_broken_letters(self):
+        for rel in ('train_phaethon/all.py', 'common/steps.py', 'serve/llm/handler.py'):
+            with open(os.path.join(HERE, rel), encoding='utf-8') as f:
+                text = f.read()
+            for m in re.finditer(r'subprocess\.Popen\((.*?)\)\n', text, re.S):
+                if 'text=True' in m.group(1):
+                    self.assertIn('errors=', m.group(1), rel)

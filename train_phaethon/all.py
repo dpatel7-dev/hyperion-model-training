@@ -57,7 +57,7 @@ def main(argv=None):
             cmd += ['--resume']                  # carries on from out/phaethon/lora.pt if there is one
         print('== %s: %s' % (stage, ' '.join(cmd[1:])), flush=True)
         tail = collections.deque(maxlen=15)
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, errors="replace")   # (a cut-off letter in a log line never stops it)
         for line in p.stdout:
             sys.stdout.write(line)
             sys.stdout.flush()

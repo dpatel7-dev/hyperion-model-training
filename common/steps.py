@@ -35,7 +35,7 @@ def run(job, stages, steps, out, fresh=False, about=None):
         cmd = [sys.executable, '-u', os.path.join(HERE, argv[0])] + list(argv[1:])
         print('== %s: %s' % (stage, ' '.join(cmd[2:])), flush=True)
         tail = collections.deque(maxlen=15)
-        p = subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        p = subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, errors="replace")
         for line in p.stdout:
             sys.stdout.write(line)
             sys.stdout.flush()
