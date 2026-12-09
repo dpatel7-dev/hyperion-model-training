@@ -18,7 +18,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
-from common import lines  # noqa: E402
+from common import buildoff, lines  # noqa: E402
 from common.status import KEPLER_STAGES, Status  # noqa: E402
 
 repo('kepler')
@@ -39,6 +39,13 @@ def learn(name, choices, a, eng, status, done_before):
     t = Trader(choices, hidden=a.hidden, seed=a.seed)
     es = ES(t.flat(), pairs=a.pairs, sigma=0.04, lr=0.01, seed=a.seed)
     best = -1e9
+    init = None if os.path.exists(last) else buildoff.start_file('kepler', name + '.npz')
+    if init:
+        was = Trader.load(init)[0]
+        if len(was.flat()) == len(t.flat()):
+            t.set_flat(was.flat())
+            es = ES(t.flat(), pairs=a.pairs, sigma=0.04, lr=0.01, seed=a.seed)
+            buildoff.say('kepler', '(%s) starts from the earlier line\'s trader' % name)
     if os.path.exists(last):
         z = np.load(last)
         es.load_state(z)

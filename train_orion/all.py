@@ -17,6 +17,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import steps  # noqa: E402
 from common import lines  # noqa: E402
+from common import buildoff  # noqa: E402
 from common.status import ORION_STAGES  # noqa: E402
 
 
@@ -27,6 +28,7 @@ def main(argv=None):
                     help='CPU cores to use (default: half of all but 6; Hermes gets the other half)')
     ap.add_argument('--fresh', action='store_true')
     a = ap.parse_args(argv)
+    buildoff.ensure('orion')                       # (a line that builds off another: what it starts from)
     w = ['--workers', str(a.workers), '--out', a.out, '--resume']
     solver = bool(lines.settings('orion').get('solver'))                 # Aegis: then the route solver, on the GPU
     todo = [('routes', ['train_orion/train_es.py', '--then'] + w),

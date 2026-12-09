@@ -10,8 +10,17 @@ The models come in **lines**. Each line is the whole family, trained together, a
 | Line | Names | When | On | Time | Cost |
 |---|---|---|---|---|---|
 | **Primal** | Kepler-Primal, Hermes-Primal, Orion-Primal, Phaethon-Primal, Phaethon-Code-Primal | December 2026 (done) | one A100 SXM (80 GB) | 5-6 h | about $13 |
-| **Nyx** | Kepler-Nyx, Hermes-Nyx, Orion-Nyx, Phaethon-Nyx, Phaethon-Code-Nyx | next | one H200 (141 GB) | 12-15 h | about $50-80 |
-| Aegis | | after Nyx | | | |
+| **Nyx** | Kepler-Nyx, Hermes-Nyx, Orion-Nyx, Phaethon-Nyx, Phaethon-Code-Nyx | December 2026 (done) | one H200 (141 GB) | 12-15 h | about $50-80 |
+| **Aether** | Kepler-Aether, Hermes-Aether, Orion-Aether, Phaethon-Aether, Phaethon-Code-Aether | next: builds off Nyx | one H200 (141 GB) | 10-14 h | about $45-75 |
+| **Aether-LTS** | the same five, as Aether 1.0 | with Aether 1.0 | nothing to train | | |
+| Aegis (hidden) | | after Nyx | one B200 + Kimi K3 | 30-45 h | about $200-500 |
+
+**Aether builds off Nyx:** the same sizes, so every model starts from what Nyx learned (`common/buildoff.py`
+gets Nyx's saved models for it) and spends its time getting better instead of starting again. After Aether 1.0
+come Aether updates, each starting from the last saved Aether (`python3 studio.py --line aether --from aether`),
+and then, built off Aether, the next Aegis. **Aether-LTS** (Long Term Service) is Aether 1.0 kept exactly as it is
+for a year: the same files, so the same answers tomorrow as today, for anyone who builds something on it. It's
+only a tag on Hugging Face (`python3 tools/lts.py --line aether`, once Aether 1.0 is saved).
 
 Everyone gets the same models with the same power: a person with one car, one house and a small crew, and a
 company with a fleet, an office block and a field team. There's no smaller "personal" version.
@@ -110,6 +119,25 @@ first.)
 **Primal again?** The same steps, with an A100 SXM, 150 GB of volume and `python3 studio.py --price 2.19
 --autosave` (no `--line`: Primal is the default). Its files stay in `out/`, Nyx's in `out-nyx/`.
 
+## Training Aether
+
+The same steps as Nyx (an H200, 300 GB of volume), with this in step 6:
+
+```
+hf auth login
+python3 studio.py --line aether --price 3.99 --autosave --most 120 --stop-pod
+```
+
+- Each model first gets what it starts from: Nyx's saved models, from your Hugging Face repos (or from `out-nyx/`
+  if Nyx is still on this pod). That's why `hf auth login` comes first. The log says "Building off Nyx".
+- `--most 120`: the spending guard stops the training and saves it if the pod ever gets to $120 (Aether should
+  take about $45-75). `--stop-pod`: the pod stops by itself once everything is trained and saved.
+- Then, to make Aether-LTS: `python3 tools/lts.py --line aether` (it tags Aether 1.0's saved models on Hugging
+  Face, and Aether-LTS always uses those from then on).
+- **An Aether update** later: `python3 studio.py --line aether --from aether --autosave --most 80 --stop-pod`, then
+  **n** in the menu (start over): every model starts from the last saved Aether. Tag it with
+  `python3 tools/lts.py --line aether --version 1.1`.
+
 ## The sim: every model in a situation
 
 `sim.py` puts every model to work at once, each next to the ordinary rule it has to beat: a winter storm (the
@@ -165,8 +193,12 @@ in the sim runs, and the API's worker answers every kind of request. GitHub runs
 
 ## The files
 
-- `studio.py`: start, watch and save everything from one screen, with a menu (`--line nyx` for Nyx)
-- `common/lines.py`: **the lines** (Primal, Nyx): every model's size and settings, names, and what's new
+- `studio.py`: start, watch and save everything from one screen, with a menu (`--line nyx` for Nyx; `--most` and
+  `--stop-pod` for the spending guard, `tools/guard.py`; `--from` to build off another line)
+- `common/lines.py`: **the lines** (Primal, Nyx, Aether, Aether-LTS, Aegis): every model's size and settings, names,
+  and what's new; `common/buildoff.py`: starting a line from another line's saved models
+- `tools/lts.py`: release tags (Aether-LTS is Aether 1.0's)
+- `peachytime/`: **the preloader**: makes every endpoint wake up fast (serve/README.md)
 - `setup.sh`, `requirements.txt`: getting ready
 - `common/hyperion_quant.py`: Hyperion's int8 maths in PyTorch (and its fast bfloat16 form); `common/paths.py`:
   finding the model repos; `common/status.py`: how a run is going (`out/status/`, `out-nyx/status/`);
@@ -179,5 +211,6 @@ in the sim runs, and the API's worker answers every kind of request. GitHub runs
 - `train_orion/`, `train_hermes/`: `all.py` and `train_es.py` (their learning, over every core)
 - `tools/code_brain.py`, `tools/teacher.py`: the 27B model on the GPU (Phaethon Code's brain, Phaethon-Nyx's teacher)
 - `tools/autosave.py`: saving each model to Hugging Face by itself, as it finishes
-- `simulator/`, `sim.py`: the sim; `serve/`: RunPod's API (the worker, its Dockerfile, a client)
+- `simulator/`, `sim.py`: the sim; `serve/`: RunPod's API (the worker, its Dockerfile, a client), and `serve/llm/`:
+  the language-model worker (Kimi K3, and Phaethon's), with peachytime inside
 - `SPEC.md`: the exact settings

@@ -92,8 +92,14 @@ def snapshot(line, price):
     starts = [j['started'] for j in jobs if j.get('started')]
     since = min(starts) if starts else None
     disk = shutil.disk_usage(HERE)
-    return {'line': lines.LINES[line]['name'], 'now': now, 'since': since, 'price': price,
-            'spent': round(price * (now - since) / 3600, 2) if since and price else None,
+    try:                                                         # the spending guard's own count, if it's running
+        with open(os.path.join(root, 'guard.json'), encoding='utf-8') as f:
+            guard = json.load(f)
+    except (OSError, ValueError):
+        guard = None
+    spent = guard['spent'] if guard and guard.get('spent') is not None else (round(price * (now - since) / 3600, 2) if since and price else None)
+    return {'line': lines.LINES[line]['name'], 'now': now, 'since': since, 'price': price, 'spent': spent,
+            'most': guard.get('most') if guard else None, 'guard': guard.get('note') if guard else None,
             'gpus': gpus(), 'load': os.getloadavg()[0] if hasattr(os, 'getloadavg') else None, 'cores': os.cpu_count(),
             'disk_free_gb': round(disk.free / 1e9, 1), 'jobs': jobs}
 
@@ -136,7 +142,7 @@ var p=document.createElementNS(NS,'polyline');p.setAttribute('points',pts);p.set
 p.setAttribute('vector-effect','non-scaling-stroke');s.appendChild(p);return s}
 function draw(d){$('line').textContent='· '+d.line+' line';var c=$('chips');c.textContent='';
 if(d.since)c.appendChild(h('span',{class:'chip'},'running ',h('b',{text:dur(d.now-d.since)})));
-if(d.spent!=null)c.appendChild(h('span',{class:'chip'},'spent about ',h('b',{text:'$'+d.spent.toFixed(2)})));
+if(d.spent!=null)c.appendChild(h('span',{class:'chip'},'spent about ',h('b',{text:'$'+d.spent.toFixed(2)}),d.most?' · stops at $'+Math.round(d.most):''));if(d.guard)c.appendChild(h('span',{class:'chip'},d.guard));
 if(d.load!=null)c.appendChild(h('span',{class:'chip'},'CPU ',h('b',{text:Math.round(100*d.load/(d.cores||1))+'%'}),' of '+d.cores+' cores'));
 c.appendChild(h('span',{class:'chip'},'disk free ',h('b',{text:d.disk_free_gb+' GB'})));
 var g=$('gpus');g.textContent='';if(!d.gpus.length)g.appendChild(h('div',{class:'gpu'},h('div',{class:'n',text:'No GPU seen (nvidia-smi)'})));

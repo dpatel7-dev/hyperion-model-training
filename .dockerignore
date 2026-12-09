@@ -3,3 +3,5 @@ out-nyx/
 logs/
 .git/
 **/__pycache__/
+out-aegis/
+out-aether/

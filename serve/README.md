@@ -5,9 +5,11 @@ Use the models from anywhere, without a GPU of your own: RunPod runs them **only
 
 | Endpoint | Has | Runs on |
 |---|---|---|
-| **hyperion** (this folder's worker) | Kepler, Hermes and Orion of every line (Primal and Nyx), and the sim | CPU (no GPU needed) |
-| **phaethon-nyx** | Phaethon-Nyx (8B), the one you talk to | a 48 GB GPU, RunPod's vLLM worker |
-| **phaethon-code-nyx** | Phaethon-Code-Nyx (27B and what it learned) | an 80 GB GPU, RunPod's vLLM worker |
+| **hyperion** (this folder's worker) | Kepler, Hermes and Orion of every line (Primal, Nyx, and Aether and Aether-LTS once they're trained), and the sim | CPU (no GPU needed) |
+| **phaethon-nyx** | Phaethon-Nyx (8B), the one you talk to | a 48 GB GPU, `serve/llm` (or RunPod's vLLM worker) |
+| **phaethon-code-nyx** | Phaethon-Code-Nyx (27B and what it learned) | an 80 GB GPU, `serve/llm` (or RunPod's vLLM worker) |
+
+Every one wakes up fast, with **peachytime** (the preloader, below).
 
 Everyone gets the same models and the same limits: a person or a company (see SPEC.md, "The API").
 
@@ -71,13 +73,26 @@ What you can ask it (`"do"`):
 | `batch` | up to 50 of these at once | `{"jobs": [{"do": "decide", ...}, {"do": "plan", ...}]}` |
 | `tools`, `tool` | Phaethon's own tools, run with your files (Helios uses these for Phaethon-Nyx) | `{"name": "plan_jobs", "args": {...}, "files": {"jobs.csv": "..."}}` |
 
-Every request can say `"line": "primal"` or `"line": "nyx"` (the default).
+Every request can say `"line": "primal"`, `"line": "nyx"` (the default, the newest trained line), and, once
+they're trained, `"line": "aether"` or `"line": "aether-lts"` (always Aether 1.0's files, tagged `aether-1.0`).
 
 **Optional, quicker starts:** a **Network Volume** (Storage → New Network Volume, 10 GB, in the same region),
-attached to the endpoint. The worker keeps your models there (`/runpod-volume/hyperion`), so a new worker
+attached to the endpoint. peachytime keeps your models there (`/runpod-volume/hyperion`), so a new worker
 doesn't fetch them again.
 
 ## 2. The phaethon-nyx endpoint
+
+**The quickest to wake: this repo's own language-model worker** (peachytime is built in):
+
+1. **Serverless** → **New Endpoint** → **GitHub Repo** → `dpatel7-dev/hyperion-model-training`, branch **main**,
+   **Dockerfile path** `serve/llm/Dockerfile`.
+2. **GPU:** 48 GB (like an L40S). **Allowed CUDA versions:** 13.0 and newer. **Active workers: 0**, **max workers: 1**,
+   **idle timeout** 30 s, **FlashBoot** on.
+3. **Environment variables:** `LLM_PRESET` = `phaethon-nyx`, `HF_TOKEN` = your Read token (a secret).
+4. **Model (cached models):** `dpateldev7/phaethon-nyx`, if RunPod offers it for a private model (with your token);
+   if not, leave it empty: the worker downloads it when it starts.
+
+Or, **RunPod's ready-made vLLM worker** (it doesn't have peachytime's wake-ahead, but the settings below help):
 
 1. **Serverless** → **New Endpoint** → **vLLM** (RunPod's ready-made worker for language models).
 2. **Model:** `dpateldev7/phaethon-nyx`. **Hugging Face token:** your Read token.
@@ -100,6 +115,12 @@ doesn't fetch them again.
 
 ## 3. The phaethon-code-nyx endpoint
 
+With this repo's worker (quickest to wake): the same as phaethon-nyx's, with `LLM_PRESET` = `phaethon-code-nyx`,
+an 80 GB GPU (an H100), and the cached model `Qwen/Qwen3.8-27B-FP8`. It fetches what Phaethon-Code-Nyx learned
+from your private repo as it starts, and answers as the model `phaethon-code`.
+
+Or with RunPod's vLLM worker:
+
 1. **Serverless** → **New Endpoint** → **vLLM**.
 2. **Model:** `Qwen/Qwen3.8-27B-FP8` (Phaethon Code's brain). **Hugging Face token:** your Read token (it also
    fetches what Phaethon-Code-Nyx learned, from your private repo).
@@ -120,6 +141,29 @@ doesn't fetch them again.
    python3 coder.py --runpod CODE_ENDPOINT_ID --project examples/shop --test "python3 -m unittest -q" "make the tests pass"
    ```
    It asks for the model `phaethon-code` (Phaethon-Code-Nyx); `Qwen/Qwen3.8-27B-FP8` is the plain brain.
+
+## peachytime: quick wakes, for every endpoint
+
+Every endpoint sleeps when nobody's asking (that's why it costs nothing then), so the first request after a quiet
+spell waits while a worker starts and its model loads. **peachytime** (`peachytime/`) makes that short:
+
+- **The moment a worker starts**, before any request reaches it, it loads the model: the hyperion worker fetches and
+  loads every trained line; the language-model worker (`serve/llm`) finds the model on the machine (RunPod's cached
+  models), reads its files into memory with many reads at once while the model server starts, only prepares the
+  batch sizes it will use, and keeps vLLM's compiled kernels on a network volume if the endpoint has one (later wakes
+  skip the compiling).
+- **It says how far it's got:** send `{"input": {"do": "peachytime"}}`. The answer comes at once: `stage` (finding
+  the model, reading the weights into memory, loading into the GPUs, ready), `progress`, `seconds`, and once it's
+  ready, `ready_after` (how long the wake took).
+- **Wake it before you need it:** send `{"input": {"do": "peachytime", "hold": 180}}` when someone opens your app
+  or a chat, not when they press send. The worker starts loading while they type, and stays awake for up to
+  180 seconds, or until it has answered a real request (then the idle timeout keeps it warm). Helios and the Aegis
+  gateway do this by themselves. A held worker is billed like a working one, so keep holds short.
+
+On RunPod's own vLLM worker (no peachytime inside), add these environment variables for quicker starts:
+`SAFETENSORS_LOAD_STRATEGY` = `prefetch`, `MAX_NUM_SEQS` = `8`, and, with a network volume attached,
+`VLLM_CACHE_ROOT` = `/runpod-volume/vllm_cache`. Waking it ahead is a tiny real request instead:
+`{"input": {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 1}}`.
 
 ## What it costs
 

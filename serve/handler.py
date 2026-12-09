@@ -47,29 +47,38 @@ import time
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 from common import lines  # noqa: E402
+import peachytime  # noqa: E402
 
 HF_USER = os.environ.get('HF_USER', 'dpateldev7')
-KEEP = os.environ.get('HYPERION_FILES') or ('/runpod-volume/hyperion' if os.path.isdir('/runpod-volume') else os.path.join(tempfile.gettempdir(), 'hyperion'))
+# where the trained files are kept: a network volume if the endpoint has one (a new worker doesn't fetch them again)
+KEEP = os.environ.get('HYPERION_FILES') or peachytime.keep_dir(name='hyperion') or os.path.join(tempfile.gettempdir(), 'hyperion')
 WANT = ['kepler/*.npz', 'hermes/hermes-*.npz', 'orion/*.npz', 'kepler/quant.pt', 'orion/solver.pt']
 AEGIS = os.environ.get('HYPERION_AEGIS') == '1'          # the Aegis endpoint (hidden): only there is the aegis line served
 SERVES = [lid for lid, L in lines.LINES.items() if AEGIS or not L.get('hidden')]
 VERSION = __import__('re').compile(r'[a-z0-9][a-z0-9.-]{2,60}')
 MOST = {'jobs': 1000, 'people': 150, 'days': 20000, 'rows': 250000, 'observe': 100000, 'fleet': 5000, 'markets': 20, 'batch': 50,
         'files': 20, 'file_bytes': 8 * 1024 * 1024}
-_models, _lock = {}, threading.Lock()
+_models, _lock = {}, threading.RLock()
+_serial = threading.RLock()          # (a batch runs its requests through handle() too)
+PEACH = peachytime.Peach('Hyperion\'s models')
+HOLDS = peachytime.Holds()
 
 
 def files(line, fetch=None, version=None):
     """This line's trained files (Kepler, Hermes, Orion), downloaded once from Hugging Face and kept. version: an
-    approved new version (Aegis), from its own branch of the repo."""
+    approved new version (Aegis), from its own branch of the repo. A long-term line (Aether-LTS) always gets the
+    files its release was tagged with, whatever its line has learned since."""
     where = os.path.join(KEEP, line + ('@' + version if version else ''))
-    if os.path.isdir(where) and any(os.scandir(where)):
-        return where
+    if os.path.isdir(where):
+        with os.scandir(where) as it:
+            if any(it):
+                return where
     repo = '%s/%s' % (HF_USER, lines.get(line)['hf']['files'])
     if fetch is None:
         from huggingface_hub import snapshot_download as fetch
     t0 = time.time()
-    extra = {'revision': version} if version else {}
+    rev = version or lines.get(line).get('revision')
+    extra = {'revision': rev} if rev else {}
     fetch(repo_id=repo, local_dir=where, allow_patterns=WANT, token=os.environ.get('HF_TOKEN') or None, **extra)
     print('%s: got %s in %.0f s' % (line, repo, time.time() - t0), flush=True)
     return where
@@ -190,12 +199,20 @@ def handle(job):
     """One request: job['input'] -> the answer (a dict). Errors are answers too: {'error': ...}."""
     a = job.get('input') or {}
     do = a.get('do', 'list')
-    line = str(a.get('line') or ('aegis' if AEGIS else 'nyx')).lower()
+    if do in ('peachytime', 'health'):                       # how waking up is going (and a wake: keep it awake a while)
+        out = PEACH.report()
+        out.update(HOLDS.hold(a.get('hold') if do == 'peachytime' else 0, ready=lambda: PEACH.report()['stage'] in ('ready', 'failed'),
+                              wait_for_ready=600))
+        out['ok'] = out['ready'] = PEACH.report()['ready']
+        return out
+    line = str(a.get('line') or ('aegis' if AEGIS else lines.latest())).lower()
     t0 = time.time()
     try:
-        out = _do(do, a, line)
+        with _serial:                                        # (one request at a time; a wake waiting alongside doesn't block it)
+            out = _do(do, a, line)
     except (ValueError, LookupError, SystemExit, ImportError) as e:
         return {'error': str(e) or type(e).__name__}
+    HOLDS.served()
     if isinstance(out, dict):
         out.setdefault('seconds', round(time.time() - t0, 3))
     return out
@@ -427,9 +444,38 @@ def _replan(m, plan, world, paths, a):
     return parts.orion_replan(m, world, first, now, late, new, str(a.get('title') or 'The rest of your day'))
 
 
+def preload():
+    """peachytime: fetch and load every trained line this endpoint serves the moment the worker starts, before any
+    request needs them (a request is already waiting, and the next ones find everything ready)."""
+    ready = [lid for lid in SERVES if lines.LINES[lid].get('status') == 'trained' or (AEGIS and lid == 'aegis')]
+    for lid in ready:
+        PEACH.stage('fetching and loading %s' % lines.LINES[lid]['name'])
+        try:
+            m = models(lid)
+            for load in (m.kepler, m.trader, lambda: m.trader(True), m.crew):
+                load()
+            for skill in lines.settings('hermes', lid)['skills']:
+                m.pilot(skill)
+            if AEGIS and lid == 'aegis':
+                for what in ('solver', 'quant'):
+                    try:
+                        extra(lid, None, what)
+                    except (LookupError, ImportError):
+                        pass
+        except Exception as e:                               # (a line that isn't saved yet: the others still load)
+            print('peachytime: %s didn\'t load: %s' % (lid, str(e)[:200]), flush=True)
+    PEACH.ready()
+    print('peachytime: ready in %.1f s (%s)' % (PEACH.report()['seconds'], ', '.join(ready)), flush=True)
+
+
 if __name__ == '__main__':
     if len(sys.argv) > 1:                          # python3 serve/handler.py '{"input": {"do": "list"}}'  (a try, here)
         print(json.dumps(handle(json.loads(sys.argv[1]))))
     else:
+        import asyncio
         import runpod
-        runpod.serverless.start({'handler': handle})
+
+        async def ahandle(job):
+            return await asyncio.get_running_loop().run_in_executor(None, handle, job)
+        threading.Thread(target=preload, daemon=True).start()
+        runpod.serverless.start({'handler': ahandle, 'concurrency_modifier': lambda current: 3})

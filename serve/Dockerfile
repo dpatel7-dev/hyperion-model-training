@@ -11,6 +11,7 @@ WORKDIR /app
 ARG MODELS_REF=main
 RUN for r in Kepler Hermes Orion Phaethon; do git clone --depth 1 --branch "$MODELS_REF" "https://github.com/dpatel7-dev/$r" "$r"; done
 COPY common /app/hyperion-model-training/common
+COPY peachytime /app/hyperion-model-training/peachytime
 COPY simulator /app/hyperion-model-training/simulator
 COPY serve /app/hyperion-model-training/serve
 COPY train_aegis /app/hyperion-model-training/train_aegis

@@ -21,7 +21,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
-from common import lines  # noqa: E402
+from common import buildoff, lines  # noqa: E402
 from common.status import PHAETHON_STAGES, Status  # noqa: E402
 
 repo('phaethon')
@@ -94,7 +94,13 @@ def main(argv=None):
     snap_embeddings(model)
     path = os.path.join(args.out, 'lora.pt')
     state = torch.load(path) if args.resume and os.path.exists(path) else None
-    loras = load_lora(model, state['lora']) if state else add_lora(model, args.rank, args.alpha)
+    init = None if state else buildoff.start_file('phaethon', 'lora.pt')
+    was = torch.load(init, map_location='cpu') if init else None
+    if was and next(iter(was['lora'].values()))['A'].shape[0] == args.rank:
+        loras = load_lora(model, was['lora'])
+        buildoff.say('phaethon', 'starts from what the earlier line\'s Phaethon learned')
+    else:
+        loras = load_lora(model, state['lora']) if state else add_lora(model, args.rank, args.alpha)
     model.gradient_checkpointing_enable()
     model.config.use_cache = False
     model.enable_input_require_grads()

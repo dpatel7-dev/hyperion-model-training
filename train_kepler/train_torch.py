@@ -21,7 +21,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
-from common import hyperion_quant, lines  # noqa: E402
+from common import buildoff, hyperion_quant, lines  # noqa: E402
 from common.status import KEPLER_STAGES, Status  # noqa: E402
 
 KEPLER = repo('kepler')
@@ -120,6 +120,13 @@ def main(argv=None):
         opt.load_state_dict(z['opt'])
         start, best = z['step'], z['best']
         print('carrying on from step %d' % start)
+    elif buildoff.start_file('kepler', 'kepler.hyp.npz'):
+        w, had = buildoff.kepler_weights(buildoff.start_file('kepler', 'kepler.hyp.npz'))
+        if all(had.get(k) == cfg.get(k) for k in ('dim', 'layers', 'heads', 'ff', 'ctx', 'vocab')):
+            model.load_numpy(w)
+            buildoff.say('kepler', 'starts from the earlier line\'s Kepler (%d of its weights)' % len(w))
+        else:
+            print('(the earlier line\'s Kepler is another size: this one starts from nothing)', flush=True)
     n = sum(p.numel() for p in model.parameters())
     print('Kepler: %s weights, %s, on %s' % ('{:,}'.format(n), json.dumps(cfg), dev), flush=True)
     status = Status('kepler', KEPLER_STAGES, fresh=start == 0)

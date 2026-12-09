@@ -1,9 +1,10 @@
-# Phaethon-Aegis's own Kimi K3 worker for RunPod Serverless: llama.cpp's server (with NVIDIA GPUs: H200, B200, B300)
-# and serve/k3/handler.py. Build it from the repo's top folder:
+# The cheaper Kimi K3: Unsloth's 2-bit copy (about 660 GB) on 4 B300s, with llama.cpp's server, serve/llm/handler.py
+# and peachytime (LLM_PRESET=kimi-k3-2bit). The full Kimi K3 (the default) is serve/llm/Dockerfile instead. Build it
+# from the repo's top folder:
 #
-#     docker build -f serve/k3/Dockerfile -t YOU/hyperion-k3 .
+#     docker build -f serve/llm/Dockerfile.llama -t YOU/hyperion-k3-2bit .
 #
-# or let RunPod build it from GitHub (Serverless > New Endpoint > GitHub repo, Dockerfile path serve/k3/Dockerfile).
+# or let RunPod build it from GitHub (Dockerfile path serve/llm/Dockerfile.llama).
 # If llama.cpp's main branch can't load Kimi K3 yet, build from the branch Unsloth's Kimi K3 guide names:
 #     --build-arg LLAMA_CPP_REF=that-branch (and LLAMA_CPP_REPO=its repo)
 
@@ -22,5 +23,8 @@ RUN pip3 install --no-cache-dir --break-system-packages runpod huggingface_hub h
 COPY --from=build /src/build/bin/ /opt/llama/
 ENV PATH=/opt/llama:$PATH LD_LIBRARY_PATH=/opt/llama:$LD_LIBRARY_PATH LLAMA_SERVER=/opt/llama/llama-server \
     HF_HUB_ENABLE_HF_TRANSFER=1 PYTHONUNBUFFERED=1
-COPY serve/k3/handler.py /app/handler.py
-CMD ["python3", "-u", "/app/handler.py"]
+WORKDIR /app
+COPY peachytime /app/peachytime
+COPY serve/llm/handler.py /app/serve/llm/handler.py
+ENV LLM_PRESET=kimi-k3-2bit
+CMD ["python3", "-u", "/app/serve/llm/handler.py"]

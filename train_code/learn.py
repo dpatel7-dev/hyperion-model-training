@@ -16,7 +16,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from common import lines  # noqa: E402
+from common import buildoff, lines  # noqa: E402
 from common.status import CODE_LEARN_STAGES, Status  # noqa: E402
 
 START, END = '<|im_start|>assistant\n', '<|im_end|>'      # (Qwen's chat format marks every reply this way)
@@ -108,7 +108,14 @@ def main(argv=None):
     # newer attention layers call theirs
     cfg = LoraConfig(r=a.rank, lora_alpha=a.alpha, lora_dropout=0.0, target_modules='all-linear',
                      exclude_modules=r'.*(visual|vision|image|audio|mm_projector|merger).*', task_type='CAUSAL_LM')
-    model = get_peft_model(model, cfg)
+    was = buildoff.start_file('code', 'lora')
+    if was and os.path.exists(os.path.join(was, 'adapter_config.json')) and \
+            json.load(open(os.path.join(was, 'adapter_config.json'))).get('r') == a.rank:
+        from peft import PeftModel
+        model = PeftModel.from_pretrained(model, was, is_trainable=True)
+        buildoff.say('code', 'starts from what the earlier line\'s Phaethon Code learned')
+    else:
+        model = get_peft_model(model, cfg)
     n = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print('LoRA rank %d: %s weights learn, on %s' % (a.rank, '{:,}'.format(n), a.base), flush=True)
     status.update(about='%s · LoRA rank %d on %s · %d passed attempts' % (lines.name('code'), a.rank, a.base.split('/')[-1], len(data)), force=True)

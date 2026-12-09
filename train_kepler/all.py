@@ -16,6 +16,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import steps  # noqa: E402
 from common import lines  # noqa: E402
+from common import buildoff  # noqa: E402
 from common.status import KEPLER_STAGES  # noqa: E402
 
 
@@ -26,6 +27,7 @@ def main(argv=None):
     ap.add_argument('--fresh', action='store_true')
     ap.add_argument('--markets', help='Aegis: a folder of your markets\' prices for the quant (one CSV each: date,close[,volume])')
     a = ap.parse_args(argv)
+    buildoff.ensure('kepler')                       # (a line that builds off another: what it starts from)
 
     def learning():
         cmd = ['train_kepler/train_torch.py', '--workers', str(a.workers), '--out', a.out]

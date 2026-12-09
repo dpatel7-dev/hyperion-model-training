@@ -1,20 +1,25 @@
 """Hyperion's model lines: each batch of models, trained together, with its own name and its own settings.
 
-    Primal   the first batch (December 2026, one A100): Kepler-Primal, Hermes-Primal, Orion-Primal,
-               Phaethon-Primal and Phaethon-Code-Primal
-    Nyx        the next batch (one H200): every model several times bigger, trained longer, on wider worlds,
-               and Phaethon Code trained for the first time (on its own fixes that passed the tests)
-    Aegis      hidden and invite-only (never in the public catalogue): every model as strong as its kind can be
-               made, budget no matter. Kepler-Aegis a quant (a big calculator and a deep multi-market trader on the
-               GPU), Hermes-Aegis pilots eight times wider flown thousands of worlds at once on the GPU,
-               Orion-Aegis a GPU route solver and a live dispatcher, Phaethon-Aegis Kimi K3 (2.8T) with tools and
-               MCP connectors, Phaethon-Code-Aegis GLM-5.3 (743B). Phaethon's two train on GPU clusters
-               (train_aegis/); the other three on one 8-GPU node, with the studio. And it keeps improving itself:
-               every new version waits for the owner's approval (train_aegis/improve.py).
+    Primal      the first batch (December 2026, one A100): Kepler-Primal, Hermes-Primal, Orion-Primal,
+                Phaethon-Primal and Phaethon-Code-Primal
+    Nyx         the second (December 2026, one H200): every model several times bigger, trained longer, on wider
+                worlds, and Phaethon Code trained for the first time (on its own fixes that passed the tests)
+    Aether      the next: it builds off Nyx (the same sizes, so every model starts from what Nyx learned), then
+                learns longer on Aegis's wider worlds and bigger company days. Then Aether updates, each building
+                off the last Aether, and, built off Aether, the next Aegis.
+    Aether-LTS  Aether 1.0 kept exactly as it is, for a year (Long Term Service): for anyone who needs the same
+                answers tomorrow as today. Nothing to train: it's Aether 1.0's files, tagged on Hugging Face.
+    Aegis       hidden and invite-only (never in the public catalogue), near-enterprise and enterprise: Kepler-Aegis
+                a quant (a big calculator and a deep multi-market trader on the GPU), Hermes-Aegis pilots four times
+                wider than Nyx's flown on thousands of worlds at once on the GPU, Orion-Aegis a GPU route solver and
+                a live dispatcher, all on one B200 pod for about $200-500 (the studio stops itself before $950), and
+                Phaethon-Aegis and Phaethon-Code-Aegis the full Kimi K3 (2.8T) with tools and MCP connectors, on
+                8 B300s that only run while they answer (serve/llm). It keeps improving itself: every new version
+                waits for the owner's approval (train_aegis/improve.py).
 
 The line a run belongs to comes from HYPERION_LINE (primal if it isn't set): the studio sets it
 (python3 studio.py --line nyx), and every script it starts reads its settings from here. Each line keeps its
-files apart (Primal in out/, Nyx in out-nyx/), so both can be on one pod.
+files apart (Primal in out/, Nyx in out-nyx/, Aether in out-aether/), so they can share a pod.
 
     python3 -m common.lines              # every line and model, as JSON (the website and the API read this)
 """
@@ -61,7 +66,8 @@ COMPANY_AEGIS = {'share': 0.4, 'people': [8, 40], 'jobs': [40, 250]}
 
 LINES = {
     'primal': {
-        'name': 'Primal', 'out': 'out', 'when': 'December 2026', 'gpu': 'one A100 SXM (80 GB)', 'price': 2.19, 'hours': '5-6',
+        'name': 'Primal', 'out': 'out', 'when': 'December 2026', 'status': 'trained', 'gpu': 'one A100 SXM (80 GB)', 'price': 2.19,
+        'hours': '5-6',
         'hf': {'files': 'hyperion-models'},
         'kepler': {'config': 'base', 'steps': 30000, 'batch': 128, 'lr': 3e-4, 'warmup': 500, 'every': 1000, 'fast': False,
                    'trader': {'hidden': 32, 'generations': 300, 'pool': 240, 'markets': 24, 'pairs': 12}},
@@ -76,7 +82,8 @@ LINES = {
         'code': {'brain': 'Qwen/Qwen3.8-27B', 'learn': False},
     },
     'nyx': {
-        'name': 'Nyx', 'out': 'out-nyx', 'when': 'next', 'gpu': 'one H200 (141 GB)', 'price': 3.99, 'hours': '12-15',
+        'name': 'Nyx', 'out': 'out-nyx', 'when': 'December 2026', 'status': 'trained', 'gpu': 'one H200 (141 GB)', 'price': 3.99,
+        'hours': '12-15',
         'hf': {'files': 'hyperion-nyx', 'phaethon': 'phaethon-nyx', 'code': 'phaethon-code-nyx'},
         'kepler': {'config': 'nyx', 'steps': 60000, 'batch': 192, 'lr': 2.5e-4, 'warmup': 1500, 'every': 2000, 'fast': True,
                    'trader': {'hidden': 96, 'generations': 900, 'pool': 720, 'markets': 48, 'pairs': 32}},
@@ -93,31 +100,33 @@ LINES = {
                  'epochs': 2, 'most': 12288, 'accum': 16},
     },
     'aegis': {
-        # The budget Aegis (the default): Kepler, Hermes and Orion on one H200 pod for about half a day, and Phaethon's
-        # two as Kimi K3 itself on your own RunPod serverless endpoint (serve/k3): a 2-bit copy (Unsloth's UD-IQ2_XXS,
-        # about 660 GB) on 4 x B300 that only runs while it's answering. One endpoint serves both Phaethon-Aegis and
-        # Phaethon-Code-Aegis. The cluster training (train_aegis/glm.sh, and K3's routes in train_aegis/README.md) is for later.
-        'name': 'Aegis', 'out': 'out-aegis', 'when': 'after Nyx', 'hidden': True,
-        'gpu': 'one H200 (Kepler, Hermes, Orion); Phaethon and Phaethon Code: Kimi K3 on 4 x B300, only while answering',
-        'price': 3.99, 'hours': '12-18',
+        # Kepler, Hermes and Orion as strong as one B200 pod makes them in about a day and a half (about $200-500; the
+        # studio stops itself before $950), and Phaethon's two as the full Kimi K3 on your own RunPod endpoint
+        # (serve/llm): 8 B300s that only run while they're answering, woken fast by peachytime. One endpoint serves both
+        # Phaethon-Aegis and Phaethon-Code-Aegis. Training the big two (train_aegis/glm.sh, and K3's routes in
+        # train_aegis/README.md) is for later.
+        'name': 'Aegis', 'out': 'out-aegis', 'when': 'after Nyx', 'status': 'next', 'hidden': True,
+        'gpu': 'one B200 (Kepler, Hermes, Orion); Phaethon and Phaethon Code: the full Kimi K3 on 8 B300s, only while answering',
+        'price': 7.99, 'hours': '30-45', 'aim': [200, 500], 'most': 950,
         'cluster': ['phaethon', 'code'],                # not trained by the studio: Kimi K3 as it is (or train_aegis/, later)
         'hf': {'files': 'hyperion-aegis', 'phaethon': 'phaethon-aegis', 'code': 'phaethon-code-aegis'},
-        'kepler': {'config': 'aegis', 'steps': 60000, 'batch': 192, 'lr': 2.5e-4, 'warmup': 2000, 'every': 3000, 'fast': True,
-                   'trader': {'hidden': 160, 'generations': 1200, 'pool': 960, 'markets': 64, 'pairs': 40},
+        'kepler': {'config': 'aegis', 'steps': 80000, 'batch': 256, 'lr': 2e-4, 'warmup': 3000, 'every': 4000, 'fast': True,
+                   'trader': {'hidden': 256, 'generations': 1600, 'pool': 1600, 'markets': 96, 'pairs': 64},
                    # the quant: a deep trader across many markets at once, learned on the GPU (train_aegis/kepler_quant.py)
-                   'quant': {'assets': 32, 'window': 128, 'dim': 256, 'layers': 6, 'heads': 8, 'steps': 15000, 'batch': 128,
-                             'lr': 2.5e-4, 'cost_bp': 5.0, 'every': 1000}},
-        'hermes': {'hidden': [256, 256], 'generations': 1500, 'pairs': 64, 'worlds': 64, 'sigma': 0.035, 'lr': 0.02, 'wide': WIDER,
+                   'quant': {'assets': 48, 'window': 128, 'dim': 384, 'layers': 8, 'heads': 8, 'steps': 30000, 'batch': 128,
+                             'lr': 2e-4, 'cost_bp': 5.0, 'every': 1000}},
+        'hermes': {'hidden': [512, 512], 'generations': 2500, 'pairs': 128, 'worlds': 96, 'sigma': 0.03, 'lr': 0.015, 'wide': WIDER,
                    'wind': 1.5, 'skills': HERMES_NYX, 'gpu': True},
-        'orion': {'routes': {'hidden': 128, 'generations': 1200, 'pairs': 32, 'maps': 48, 'stops': 30},
-                  'crews': {'hidden': 128, 'generations': 600, 'pairs': 32, 'maps': 48, 'company': COMPANY_AEGIS},
+        'orion': {'routes': {'hidden': 128, 'generations': 1500, 'pairs': 48, 'maps': 64, 'stops': 40},
+                  'crews': {'hidden': 128, 'generations': 800, 'pairs': 48, 'maps': 64, 'company': COMPANY_AEGIS},
                   # the route solver: attention over every stop, learned on the GPU (train_aegis/orion_solver.py)
-                  'solver': {'dim': 192, 'layers': 4, 'heads': 12, 'stops': [20, 50], 'kinds': ['tsp', 'cvrp', 'deliveries'],
-                             'steps': 20000, 'batch': 64, 'lr': 1e-4, 'every': 1000}},
+                  'solver': {'dim': 256, 'layers': 6, 'heads': 16, 'stops': [20, 50, 100], 'kinds': ['tsp', 'cvrp', 'deliveries'],
+                             'steps': 40000, 'batch': 64, 'lr': 1e-4, 'every': 1000}},
         'phaethon': {'base': 'moonshotai/Kimi-K3',
-                     # how it runs today: serve/k3 (llama.cpp) on a RunPod serverless endpoint, scale to zero
-                     'k3': {'worker': 'serve/k3', 'repo': 'unsloth/Kimi-K3-GGUF', 'quant': 'UD-IQ2_XXS', 'gpus': 4, 'gpu': 'B300',
-                            'fallback': '8 x H200', 'idle': 60, 'timeout': 900, 'slots': 4, 'ctx': 65536},
+                     # how it runs today: serve/llm (vLLM, peachytime) on a RunPod serverless endpoint, scale to zero
+                     'k3': {'worker': 'serve/llm', 'preset': 'kimi-k3', 'repo': 'moonshotai/Kimi-K3', 'gpus': 8, 'gpu': 'B300',
+                            'idle': 60, 'timeout': 900, 'slots': 8, 'ctx': 262144,
+                            'cheaper': 'LLM_PRESET=kimi-k3-2bit: Unsloth\'s 2-bit copy on 4 B300s (serve/llm/Dockerfile.llama)'},
                      'trainer': 'miles', 'mode': 'lora', 'rank': 64, 'alpha': 128, 'lr': 2e-5,
                      'epochs': 2, 'most': 32768, 'gpus': 64, 'smoke': 'Kimi-K3-4layer', 'hf_copy': True,
                      'serve': {'gpus': 8, 'gpu': 'B300', 'tool_parser': 'kimi_k3', 'reasoning_parser': 'kimi_k3'},
@@ -128,9 +137,40 @@ LINES = {
                  'alpha': 128, 'lr': 2e-5, 'epochs': 2, 'most': 65536, 'gpus': 16, 'train_from': 'zai-org/GLM-5.3-BF16',
                  'serve': {'gpus': 8, 'gpu': 'B200', 'tool_parser': 'glm47', 'reasoning_parser': 'glm47'}},
     },
+    'aether': {
+        # Aether builds off Nyx: the same sizes, so every model starts from what Nyx learned (common/buildoff.py) and
+        # spends its time getting better rather than starting again, on Aegis's wider worlds and bigger company days.
+        # After 1.0: Aether updates (python3 studio.py --line aether --from aether: each starts from the last saved
+        # Aether), Aether-LTS (1.0 kept as it is), and then, built off Aether, the next Aegis.
+        'name': 'Aether', 'out': 'out-aether', 'when': 'next', 'status': 'next', 'builds_off': 'nyx', 'version': '1.0',
+        'gpu': 'one H200 (141 GB)', 'price': 3.99, 'hours': '10-14',
+        'hf': {'files': 'hyperion-aether', 'phaethon': 'phaethon-aether', 'code': 'phaethon-code-aether'},
+        'kepler': {'config': 'nyx', 'steps': 40000, 'batch': 192, 'lr': 1.5e-4, 'warmup': 500, 'every': 2000, 'fast': True,
+                   'trader': {'hidden': 96, 'generations': 900, 'pool': 960, 'markets': 64, 'pairs': 32}},
+        'hermes': {'hidden': [128, 128], 'generations': 1000, 'pairs': 32, 'worlds': 64, 'sigma': 0.03, 'lr': 0.015, 'wide': WIDER,
+                   'wind': 1.5, 'skills': HERMES_NYX, 'gpu': True},
+        'orion': {'routes': {'hidden': 96, 'generations': 900, 'pairs': 32, 'maps': 64, 'stops': 30},
+                  'crews': {'hidden': 96, 'generations': 500, 'pairs': 32, 'maps': 64, 'company': COMPANY_AEGIS}},
+        'phaethon': {'base': 'Qwen/Qwen3-8B', 'teacher': 'brain',
+                     'data': {'money': 16000, 'tables': 16000, 'company': 20000, 'deliveries': 4000, 'home': 2000, 'missing': 2000, 'think': 0.35,
+                              'crews': 6000, 'charging': 2500, 'buildings': 2500, 'portfolios': 2000},
+                     'distill': 8000, 'rank': 64, 'alpha': 128, 'lr': 5e-5, 'micro': 4, 'accum': 8, 'most': 4096,
+                     'questions': 1200, 'held': 300, 'hf_copy': True},
+        'code': {'brain': 'Qwen/Qwen3.8-27B', 'learn': True, 'tasks': 'mbpp', 'attempts': 3, 'rank': 32, 'alpha': 64, 'lr': 5e-5,
+                 'epochs': 1, 'most': 12288, 'accum': 16},
+    },
 }
 
-# What each model is, for people: the studio's cards, the website's model pages, the API and aether.
+# Aether-LTS: Aether 1.0 exactly as it was released, kept for a year. The same models and settings as Aether; its
+# files are always the ones tagged aether-1.0 on Hugging Face (python3 tools/lts.py tags them), whatever Aether
+# learns after. Nothing to train.
+LINES['aether-lts'] = dict(LINES['aether'], name='Aether-LTS', when='with Aether 1.0', status='later', revision='aether-1.0',
+                           lts={'of': 'aether', 'version': '1.0', 'support': '12 months from Aether 1.0\'s release',
+                                'promise': 'the same files, so the same answers, for its whole term; only fixes to how it\'s served'},
+                           gpu='nothing to train: Aether 1.0, kept as it is', price=0, hours='0')
+LINES['aether-lts'].pop('builds_off')
+
+# What each model is, for people: the studio's cards, the website's model pages, the API and Helios.
 ABOUT = {
     'kepler': {'for': 'numbers you can trust, and a quant', 'color': '#8c8cff',
                'does': 'Writes and runs the exact sums behind money, tables and a company\'s books, and trades a market as a quant.'},
@@ -153,13 +193,17 @@ SIZES = {
     'nyx': {'kepler': '59M (and a 2,000-weight trader)', 'hermes': '7 skills, about 20,000 weights each',
             'orion': 'routes and crews, about 3,000 weights each', 'phaethon': '8B (Qwen3, LoRA rank 64)',
             'code': '27B (Qwen3.8, LoRA on its own fixes)'},
-    'aegis': {'kepler': 'about 90M, a 5M-weight quant across 32 markets, and a 3,100-weight trader',
-              'hermes': '7 skills, about 70,000 weights each', 'orion': 'a 2M-weight route solver, and routes and crews',
-              'phaethon': '2.8T (Kimi K3, 104B active, LoRA rank 64)', 'code': '743B (GLM-5.3, 39B active, LoRA rank 64)'},
+    'aegis': {'kepler': '160M, a 16M-weight quant across 48 markets, and a 66,000-weight trader',
+              'hermes': '7 skills, about 270,000 weights each', 'orion': 'a 5M-weight route solver, and routes and crews',
+              'phaethon': '2.8T (the full Kimi K3, 104B active)', 'code': '2.8T (the same Kimi K3, as a coder)'},
+    'aether': {'kepler': '59M (Nyx\'s, trained on), and a 2,000-weight trader', 'hermes': '7 skills, about 20,000 weights each',
+               'orion': 'routes and crews, about 3,000 weights each', 'phaethon': '8B (Qwen3, LoRA rank 64, from Nyx\'s)',
+               'code': '27B (Qwen3.8, LoRA from Nyx\'s, on more of its own fixes)'},
 }
+SIZES['aether-lts'] = SIZES['aether']
 
 
-# What each line adds, model by model (the website's model pages and aether show it). Everyone gets the same models
+# What each line adds, model by model (the website's model pages and Helios show it). Everyone gets the same models
 # and the same power: a person with one car or one house, and a company with a fleet or an office block.
 NEW = {
     'primal': {'kepler': ['The calculator half: exact sums on a table or a company\'s books', 'A trader you specialise on your market'],
@@ -186,9 +230,19 @@ NEW = {
               'phaethon': ['Kimi K3, 2.8 trillion weights: thinks, sees pictures, reads a million tokens',
                            'Works like an agent: your tools and MCP connectors, and Hyperion\'s models as its own tools',
                            'Improves itself: practises, keeps what checks out, and a new version waits for your approval'],
-              'code': ['GLM-5.3, 743 billion weights: one of the strongest open coders',
-                       'Learned from its own fixes that passed the tests, and keeps practising']},
+              'code': ['The same full Kimi K3, as a coder: reads your project, edits it and runs your tests',
+                       'Keeps practising, and a better version waits for your approval']},
+    'aether': {'kepler': ['Starts from everything Kepler-Nyx learned, and learns two-thirds as long again',
+                          'Its trader practises on 64 markets at once (Nyx: 48)'],
+               'hermes': ['Starts from Hermes-Nyx\'s pilots, then flies 4,000 worlds at once on the GPU',
+                          'Learned on Aegis\'s widest worlds: every climate, buildings up to an office block, a stormy landing'],
+               'orion': ['Starts from Orion-Nyx, then learns on company days of up to 40 people and 250 jobs',
+                         'Routes of up to 30 stops'],
+               'phaethon': ['Starts from what Phaethon-Nyx learned, then learns on half as many questions again',
+                            'More company-sized questions, and longer answers'],
+               'code': ['Starts from what Phaethon-Code-Nyx learned', 'Three tries at each of 974 tasks, and learns from the new fixes that passed']},
 }
+NEW['aether-lts'] = {j: ['Aether 1.0, kept exactly as it is for a year: the same answers tomorrow as today'] for j in FAMILY}
 
 
 def current():
@@ -220,13 +274,18 @@ def name(job, line=None):
 
 
 def model_id(job, line=None):
-    """kepler-nyx, phaethon-code-primal: the id the API and aether use."""
+    """kepler-nyx, phaethon-code-primal: the id the API and Helios use."""
     return name(job, line).lower()
 
 
 def public():
     """The lines anyone may see (Aegis is hidden)."""
     return [lid for lid, L in LINES.items() if not L.get('hidden')]
+
+
+def latest():
+    """The newest public line that's trained: what the API answers with when a request doesn't say (Nyx, now)."""
+    return [lid for lid in public() if LINES[lid].get('status') == 'trained'][-1]
 
 
 def catalogue(hidden=False):
@@ -236,7 +295,8 @@ def catalogue(hidden=False):
     for lid, L in LINES.items():
         if L.get('hidden') and not hidden:
             continue
-        out_['lines'].append({'id': lid, 'name': L['name'], 'when': L['when'], 'gpu': L['gpu'], 'hf': L['hf']})
+        out_['lines'].append(dict({'id': lid, 'name': L['name'], 'when': L['when'], 'status': L.get('status', 'later'), 'gpu': L['gpu'],
+                                   'hf': L['hf']}, **{k: L[k] for k in ('builds_off', 'lts', 'version') if k in L}))
         for job in FAMILY:
             out_['models'].append(dict({'id': model_id(job, lid), 'name': name(job, lid), 'family': job, 'line': lid,
                                         'size': SIZES[lid][job], 'new': NEW[lid][job]}, **ABOUT[job]))
