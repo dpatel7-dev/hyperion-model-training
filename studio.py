@@ -82,11 +82,11 @@ ORDER = ['kepler', 'phaethon', 'orion', 'hermes', 'code']
 TRAINING = [j for j in ['kepler', 'phaethon', 'orion', 'hermes'] if j not in CLUSTER]
 SAVED = TRAINING + (['code'] if LEARNS_CODE and 'code' not in CLUSTER else [])          # the models that make files to save
 if CLUSTER:
-    HINT = {'kepler': 'About 12 hours: a calculator 3x Nyx\'s, its trading base, then the quant on the GPU.',
-            'phaethon': 'Kimi K3 trains on a GPU cluster, not here: see train_aegis/README.md.',
-            'orion': 'Routes and crews on the CPU\'s cores (company days up to 400 jobs), then the solver on a GPU: about 14 hours.',
-            'hermes': 'Seven skills, each flown on 32,000 worlds at once on the GPU: about a day.',
-            'code': 'GLM-5.3 trains on a GPU cluster, not here: see train_aegis/README.md.'}
+    HINT = {'kepler': 'About 7-8 hours on this GPU: the calculator, its trading base, then the quant.',
+            'phaethon': 'Kimi K3 itself, pay per use through OpenRouter: nothing to train here (train_aegis/README.md).',
+            'orion': 'Routes and crews on the CPU\'s cores (company days up to 250 jobs), then the solver on the GPU: about 10-14 hours.',
+            'hermes': 'Seven skills, each flown on 8,000 worlds at once on the GPU: about 4-6 hours.',
+            'code': 'GLM-5.3 itself, pay per use through OpenRouter: nothing to train here (train_aegis/README.md).'}
 elif NYX:
     HINT = {'kepler': 'About 3 hours on this GPU (bfloat16), then about half an hour for its trading base.',
             'phaethon': 'About 7-8 hours: its teacher answers first, then it learns (Qwen3-8B), then its checks.',

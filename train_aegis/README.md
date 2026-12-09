@@ -5,16 +5,33 @@ invite reach it through the website's Aegis gateway (project-site `site_aegis.py
 
 | Model | What it is | Where it trains | Where it runs |
 | --- | --- | --- | --- |
-| Kepler-Aegis | a 160M calculator + a quant (`kepler_quant.py`) | the pod (studio) | the hyperion-aegis endpoint |
-| Hermes-Aegis | 7 skills, pilots 512 x 512, 32,000 worlds at once on the GPU | the pod (studio) | the hyperion-aegis endpoint |
-| Orion-Aegis | routes and crews + a GPU route solver (`orion_solver.py`) | the pod (studio) | the hyperion-aegis endpoint |
-| Phaethon-Aegis | Kimi K3 (2.8T, 104B active) with tools and MCP connectors | see below | its own endpoint, 8 x B300 |
-| Phaethon-Code-Aegis | GLM-5.3 (743B, 39B active) | a 16-GPU cluster (`glm.sh`) | its own endpoint, 8 x B200 |
+| Kepler-Aegis | a 90M calculator + a quant (`kepler_quant.py`) | one H200 pod (studio) | the hyperion-aegis endpoint |
+| Hermes-Aegis | 7 skills, pilots 256 x 256, 8,000 worlds at once on the GPU | one H200 pod (studio) | the hyperion-aegis endpoint |
+| Orion-Aegis | routes and crews + a GPU route solver (`orion_solver.py`) | one H200 pod (studio) | the hyperion-aegis endpoint |
+| Phaethon-Aegis | Kimi K3 (2.8T, 104B active) with tools and MCP connectors | nothing to train (later: see 4) | OpenRouter, pay per use |
+| Phaethon-Code-Aegis | GLM-5.3 (743B, 39B active) | nothing to train (later: `glm.sh`) | OpenRouter, pay per use |
+
+## The budget Aegis (start here): about $50-80, then pay per use
+
+1. **Phaethon's two need no GPU at all.** Make an OpenRouter account (openrouter.ai), add $10-20 of credit, and make an
+   API key. The website's Aegis gateway sends Phaethon-Aegis to `moonshotai/kimi-k3` ($3 a million tokens in, $15 out)
+   and Phaethon-Code-Aegis to `z-ai/glm-5.3` ($1.40 in, $4.40 out): a typical request costs a few cents, and nothing
+   while nobody asks. No waking up, either. (`python3 site_aegis.py setup` asks for the key.)
+2. **Kepler, Hermes and Orion: one H200 pod** (RunPod > Pods > H200, the PyTorch template, about $4 an hour), then:
+
+       git clone https://github.com/dpatel7-dev/hyperion-model-training && cd hyperion-model-training
+       bash setup.sh
+       python3 studio.py --line aegis --autosave
+
+   Press **a** to start all three. About 12-18 hours: roughly $50-80. Stop the pod when the studio says they're saved.
+3. **The hyperion-aegis endpoint** (serve/, built with `AEGIS=1`) runs on a CPU, at cents an hour.
+
+The rest of this page (clusters, fine-tuning the big two) is for later, once Aegis earns its keep.
 
 Costs below are estimates from RunPod's prices when this was written. Check the price on RunPod before you start
 anything. Nothing here starts by itself.
 
-## 1. Day one: the big two, as they are
+## 1. Later: the big two on your own GPUs (private, but $50-77 an hour while awake)
 
 Kimi K3 and GLM-5.3 are already among the strongest open models at tools and coding. Serve them unchanged, and Aegis
 has their full power at once. Phaethon-Aegis's tools come from the hyperion-aegis endpoint and from the person's own
@@ -30,12 +47,12 @@ quiet spell waits 10-20 minutes while about 1.5 TB of weights load. A network vo
 - **hyperion-aegis**: this repo's `serve/` image, built with `--build-arg AEGIS=1` and the environment variable
   `HYPERION_AEGIS=1`. Give it HF_TOKEN (a Read token). It runs on a CPU, at cents an hour.
 
-## 2. Kepler, Hermes and Orion (one pod, the studio)
+## 2. Kepler, Hermes and Orion, bigger (two B200s)
 
     python3 studio.py --line aegis          # press a: Kepler, Hermes and Orion start; p and c say "a cluster"
 
-The pod needs 2 x B200 (or 2 x H200) and as many CPU cores as you can get. Hermes's worlds step on the CPU, and its
-pilots think on the GPU. It takes about 24-36 hours, roughly $500-700. Kepler's quant can also learn your own markets:
+The budget settings above fit one H200. For bigger ones (pilots 512 x 512, a 160M calculator), raise them in
+common/lines.py and use 2 x B200 with as many CPU cores as you can get: about 24-36 hours, roughly $500-700. Kepler's quant can also learn your own markets:
 `python3 train_kepler/all.py --markets my-prices/` (one CSV per market: date,close[,volume]).
 
 ## 3. Phaethon-Code-Aegis: GLM-5.3 learns from its own passed fixes

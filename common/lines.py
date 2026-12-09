@@ -50,14 +50,14 @@ HERMES_NYX = HERMES_PRIMAL + ['ev', 'building']
 COMPANY = {'share': 0.25, 'people': [8, 30], 'jobs': [40, 200]}
 
 # Aegis: even wider worlds (every climate, every kind of house and building, a much windier landing), and half of
-# Orion's days a company's, up to 60 people and 400 jobs.
+# Orion's days nearly half company days, up to 40 people and 250 jobs.
 WIDER = {k: dict(v) for k, v in WIDE.items()}
 WIDER['home'].update(mean_out=[-25, 45], swing=[1, 14], tau=[4, 30])
 WIDER['battery'].update(peak_sun=[0.2, 12.0], evening=[0.6, 6.0])
 WIDER['ev'].update(cap=[20.0, 200.0])
 WIDER['building'].update(mean_out=[-25, 45], size=[10, 1500])
 WIDER['sorting'].update(damaged_rate=[0.01, 0.3], no_label_rate=[0.0, 0.2])
-COMPANY_AEGIS = {'share': 0.5, 'people': [8, 60], 'jobs': [40, 400]}
+COMPANY_AEGIS = {'share': 0.4, 'people': [8, 40], 'jobs': [40, 250]}
 
 LINES = {
     'primal': {
@@ -93,29 +93,34 @@ LINES = {
                  'epochs': 2, 'most': 12288, 'accum': 16},
     },
     'aegis': {
+        # The budget Aegis (the default): Kepler, Hermes and Orion on one H200 pod for about half a day, and Phaethon's
+        # two as Kimi K3 and GLM-5.3 themselves, paid per use through OpenRouter (no GPU to rent, no waking up).
+        # The cluster training (train_aegis/glm.sh, and K3's routes in train_aegis/README.md) stays there for later.
         'name': 'Aegis', 'out': 'out-aegis', 'when': 'after Nyx', 'hidden': True,
-        'gpu': 'a pod with 2 B200s and many CPU cores (Kepler, Hermes, Orion); GPU clusters for Phaethon and Phaethon Code',
-        'price': 19.18, 'hours': '24-36 on the pod; the clusters: train_aegis/README.md',
-        'cluster': ['phaethon', 'code'],                # trained by train_aegis/ on Instant Clusters, not by the studio
+        'gpu': 'one H200 (Kepler, Hermes, Orion); Phaethon and Phaethon Code pay per use through OpenRouter',
+        'price': 3.99, 'hours': '12-18',
+        'cluster': ['phaethon', 'code'],                # not trained by the studio: called through an API (or train_aegis/, later)
         'hf': {'files': 'hyperion-aegis', 'phaethon': 'phaethon-aegis', 'code': 'phaethon-code-aegis'},
-        'kepler': {'config': 'aegis', 'steps': 100000, 'batch': 256, 'lr': 2e-4, 'warmup': 3000, 'every': 5000, 'fast': True,
-                   'trader': {'hidden': 256, 'generations': 2000, 'pool': 1600, 'markets': 96, 'pairs': 64},
+        'kepler': {'config': 'aegis', 'steps': 60000, 'batch': 192, 'lr': 2.5e-4, 'warmup': 2000, 'every': 3000, 'fast': True,
+                   'trader': {'hidden': 160, 'generations': 1200, 'pool': 960, 'markets': 64, 'pairs': 40},
                    # the quant: a deep trader across many markets at once, learned on the GPU (train_aegis/kepler_quant.py)
-                   'quant': {'assets': 48, 'window': 128, 'dim': 384, 'layers': 8, 'heads': 8, 'steps': 40000, 'batch': 128,
-                             'lr': 2e-4, 'cost_bp': 5.0, 'every': 1000}},
-        'hermes': {'hidden': [512, 512], 'generations': 3000, 'pairs': 128, 'worlds': 128, 'sigma': 0.03, 'lr': 0.015, 'wide': WIDER,
+                   'quant': {'assets': 32, 'window': 128, 'dim': 256, 'layers': 6, 'heads': 8, 'steps': 15000, 'batch': 128,
+                             'lr': 2.5e-4, 'cost_bp': 5.0, 'every': 1000}},
+        'hermes': {'hidden': [256, 256], 'generations': 1500, 'pairs': 64, 'worlds': 64, 'sigma': 0.035, 'lr': 0.02, 'wide': WIDER,
                    'wind': 1.5, 'skills': HERMES_NYX, 'gpu': True},
-        'orion': {'routes': {'hidden': 128, 'generations': 1500, 'pairs': 48, 'maps': 64, 'stops': 40},
-                  'crews': {'hidden': 128, 'generations': 800, 'pairs': 48, 'maps': 64, 'company': COMPANY_AEGIS},
+        'orion': {'routes': {'hidden': 128, 'generations': 1200, 'pairs': 32, 'maps': 48, 'stops': 30},
+                  'crews': {'hidden': 128, 'generations': 600, 'pairs': 32, 'maps': 48, 'company': COMPANY_AEGIS},
                   # the route solver: attention over every stop, learned on the GPU (train_aegis/orion_solver.py)
-                  'solver': {'dim': 256, 'layers': 6, 'heads': 16, 'stops': [20, 50, 100], 'kinds': ['tsp', 'cvrp', 'deliveries'],
-                             'steps': 60000, 'batch': 64, 'lr': 1e-4, 'every': 1000}},
-        'phaethon': {'base': 'moonshotai/Kimi-K3', 'trainer': 'miles', 'mode': 'lora', 'rank': 64, 'alpha': 128, 'lr': 2e-5,
+                  'solver': {'dim': 192, 'layers': 4, 'heads': 12, 'stops': [20, 50], 'kinds': ['tsp', 'cvrp', 'deliveries'],
+                             'steps': 20000, 'batch': 64, 'lr': 1e-4, 'every': 1000}},
+        'phaethon': {'base': 'moonshotai/Kimi-K3', 'api': {'provider': 'openrouter', 'model': 'moonshotai/kimi-k3'},
+                     'trainer': 'miles', 'mode': 'lora', 'rank': 64, 'alpha': 128, 'lr': 2e-5,
                      'epochs': 2, 'most': 32768, 'gpus': 64, 'smoke': 'Kimi-K3-4layer', 'hf_copy': True,
                      'serve': {'gpus': 8, 'gpu': 'B300', 'tool_parser': 'kimi_k3', 'reasoning_parser': 'kimi_k3'},
                      'data': {'money': 20000, 'tables': 20000, 'company': 20000, 'deliveries': 6000, 'home': 3000, 'missing': 3000,
                               'crews': 6000, 'charging': 3000, 'buildings': 3000, 'portfolios': 3000, 'think': 0.5, 'mcp': 20000}},
-        'code': {'brain': 'zai-org/GLM-5.3', 'learn': True, 'trainer': 'megatron-swift', 'tasks': 'mbpp', 'attempts': 4, 'rank': 64,
+        'code': {'brain': 'zai-org/GLM-5.3', 'api': {'provider': 'openrouter', 'model': 'z-ai/glm-5.3'},
+                 'learn': True, 'trainer': 'megatron-swift', 'tasks': 'mbpp', 'attempts': 4, 'rank': 64,
                  'alpha': 128, 'lr': 2e-5, 'epochs': 2, 'most': 65536, 'gpus': 16, 'train_from': 'zai-org/GLM-5.3-BF16',
                  'serve': {'gpus': 8, 'gpu': 'B200', 'tool_parser': 'glm47', 'reasoning_parser': 'glm47'}},
     },
@@ -144,8 +149,8 @@ SIZES = {
     'nyx': {'kepler': '59M (and a 2,000-weight trader)', 'hermes': '7 skills, about 20,000 weights each',
             'orion': 'routes and crews, about 3,000 weights each', 'phaethon': '8B (Qwen3, LoRA rank 64)',
             'code': '27B (Qwen3.8, LoRA on its own fixes)'},
-    'aegis': {'kepler': '160M, a 16M-weight quant across 48 markets, and a 66,000-weight trader',
-              'hermes': '7 skills, about 270,000 weights each', 'orion': 'a 5M-weight route solver, and routes and crews',
+    'aegis': {'kepler': 'about 90M, a 5M-weight quant across 32 markets, and a 3,100-weight trader',
+              'hermes': '7 skills, about 70,000 weights each', 'orion': 'a 2M-weight route solver, and routes and crews',
               'phaethon': '2.8T (Kimi K3, 104B active, LoRA rank 64)', 'code': '743B (GLM-5.3, 39B active, LoRA rank 64)'},
 }
 
@@ -167,13 +172,13 @@ NEW = {
                       'Learned on company-sized days too: up to 30 people and 200 jobs'],
             'phaethon': ['8B instead of 1.7B, taught by a 27B model', 'Calls the new skills as its tools'],
             'code': ['Learned from its own fixes that passed the tests (974 practice tasks)']},
-    'aegis': {'kepler': ['A quant: a deep trader that reads 48 markets at once and sizes every position, learned on the GPU',
-                         'A calculator three times bigger, learned for longer', 'Specialise it on your own markets\' prices'],
-              'hermes': ['Pilots eight times wider, each skill flown on 32,000 worlds at once on the GPU',
+    'aegis': {'kepler': ['A quant: a deep trader that reads 32 markets at once and sizes every position, learned on the GPU',
+                         'A calculator half again as big as Nyx\'s', 'Specialise it on your own markets\' prices'],
+              'hermes': ['Pilots four times wider, each skill flown on 8,000 worlds at once on the GPU',
                          'Learned on the widest worlds yet: every climate, every size of building, a stormy landing'],
-              'orion': ['A route solver on the GPU: looks at every stop at once and tries every start, for 100-stop days',
+              'orion': ['A route solver on the GPU: looks at every stop at once and tries every start',
                         'A live dispatcher: re-plans as jobs come in, run late or are cancelled',
-                        'Company days of up to 60 people and 400 jobs'],
+                        'Company days of up to 40 people and 250 jobs'],
               'phaethon': ['Kimi K3, 2.8 trillion weights: thinks, sees pictures, reads a million tokens',
                            'Works like an agent: your tools and MCP connectors, and Hyperion\'s models as its own tools',
                            'Improves itself: practises, keeps what checks out, and a new version waits for your approval'],
