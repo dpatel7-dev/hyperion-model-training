@@ -317,6 +317,17 @@ class CodeTasks(unittest.TestCase):
                 f.write(self.ROW['code'])
             self.assertEqual(run(), 0)                                             # the right answer passes
 
+    def test_practice_folders_can_be_reached_by_the_box(self):
+        try:
+            from train_code.practice import practice_root
+        except ImportError as e:                                                   # (Phaethon Code isn't next to this repo)
+            self.skipTest(str(e))
+        root = practice_root()
+        try:
+            self.assertEqual(os.stat(root).st_mode & 0o777, 0o711)                  # others pass through (not list it)
+        finally:
+            os.rmdir(root)
+
     def test_conversations_are_kept_as_they_are_learned(self):
         try:
             from train_code.practice import plain
