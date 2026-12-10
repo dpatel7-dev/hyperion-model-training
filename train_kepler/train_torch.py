@@ -22,6 +22,7 @@ import torch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
 from common import buildoff, hyperion_quant, lines  # noqa: E402
+from common.cores import cores  # noqa: E402
 from common.status import KEPLER_STAGES, Status  # noqa: E402
 
 KEPLER = repo('kepler')
@@ -96,7 +97,7 @@ def main(argv=None):
     ap.add_argument('--every', type=int, default=L['every'])
     ap.add_argument('--fast', action=argparse.BooleanOptionalAction, default=L['fast'],
                     help='the int8 multiplies on bfloat16 tensor cores (the same numbers, faster; Nyx uses it)')
-    ap.add_argument('--workers', type=int, default=min(8, os.cpu_count() or 1))
+    ap.add_argument('--workers', type=int, default=min(8, cores()))
     ap.add_argument('--out', default=lines.out('kepler'))
     ap.add_argument('--resume', action='store_true')
     ap.add_argument('--seed', type=int, default=0)

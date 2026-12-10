@@ -18,16 +18,18 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import steps  # noqa: E402
 from common import lines  # noqa: E402
 from common import buildoff  # noqa: E402
+from common.cores import cores, limit_threads  # noqa: E402
 from common.status import ORION_STAGES  # noqa: E402
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out', default=lines.out('orion'))
-    ap.add_argument('--workers', type=int, default=max(1, ((os.cpu_count() or 1) - 6) // 2),
-                    help='CPU cores to use (default: half of all but 6; Hermes gets the other half)')
+    ap.add_argument('--workers', type=int, default=max(1, (cores() - 6) // 2),
+                    help='CPU cores to use (default: half of all but 6 that this machine lets us use; Hermes gets the other half)')
     ap.add_argument('--fresh', action='store_true')
     a = ap.parse_args(argv)
+    limit_threads(1)                               # (one maths thread for each of its processes: they're many already)
     buildoff.ensure('orion')                       # (a line that builds off another: what it starts from)
     w = ['--workers', str(a.workers), '--out', a.out, '--resume']
     solver = bool(lines.settings('orion').get('solver'))                 # Aegis: then the route solver, on the GPU

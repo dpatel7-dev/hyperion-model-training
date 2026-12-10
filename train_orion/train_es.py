@@ -20,6 +20,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
 from common import buildoff, lines  # noqa: E402
+from common.cores import cores  # noqa: E402
 from common.status import ORION_STAGES, Status  # noqa: E402
 
 repo('orion')
@@ -94,7 +95,7 @@ def main(argv=None):
     ap.add_argument('--sigma', type=float, default=None, help='0.05 for routes, 0.03 for crews')
     ap.add_argument('--lr', type=float, default=None, help='0.02 for routes, 0.004 for crews')
     ap.add_argument('--every', type=int, default=None, help='check every this many generations (25; crews 10)')
-    ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
+    ap.add_argument('--workers', type=int, default=cores())
     ap.add_argument('--out', default=lines.out('orion'))
     ap.add_argument('--resume', action='store_true')
     ap.add_argument('--then', action='store_true', help=argparse.SUPPRESS)       # (more steps follow: all.py)
