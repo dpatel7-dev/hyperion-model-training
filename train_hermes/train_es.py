@@ -24,6 +24,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
 from common import buildoff, lines  # noqa: E402
+from common.cores import cores  # noqa: E402
 from common.status import HERMES_STAGES, Status  # noqa: E402
 from common import crowd  # noqa: E402
 
@@ -191,7 +192,7 @@ def main(argv=None):
                     help='the pilot\'s hidden layers, like 128,128 (default: the line\'s; Primal uses Hermes\'s own)')
     ap.add_argument('--wind', type=float, default=L['wind'], help='gusts for the lander (Nyx: 1.0)')
     ap.add_argument('--every', type=int, default=25)
-    ap.add_argument('--workers', type=int, default=os.cpu_count() or 1)
+    ap.add_argument('--workers', type=int, default=cores())
     ap.add_argument('--device', choices=('auto', 'gpu', 'cores'), default='auto',
                     help='auto (default): the GPU when the line uses it (Nyx, Aegis) and there is one; else the CPU\'s cores')
     ap.add_argument('--out', default=lines.out('hermes'))

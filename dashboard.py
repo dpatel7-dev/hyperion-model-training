@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, urlparse
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from common import lines  # noqa: E402
+from common.cores import cores  # noqa: E402
 
 JOBS = ['kepler', 'hermes', 'orion', 'phaethon', 'code']
 COOKIE = 'hyperion_dash'
@@ -100,7 +101,7 @@ def snapshot(line, price):
     spent = guard['spent'] if guard and guard.get('spent') is not None else (round(price * (now - since) / 3600, 2) if since and price else None)
     return {'line': lines.LINES[line]['name'], 'now': now, 'since': since, 'price': price, 'spent': spent,
             'most': guard.get('most') if guard else None, 'guard': guard.get('note') if guard else None,
-            'gpus': gpus(), 'load': os.getloadavg()[0] if hasattr(os, 'getloadavg') else None, 'cores': os.cpu_count(),
+            'gpus': gpus(), 'load': os.getloadavg()[0] if hasattr(os, 'getloadavg') else None, 'cores': cores(),
             'disk_free_gb': round(disk.free / 1e9, 1), 'jobs': jobs}
 
 

@@ -18,16 +18,19 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import steps  # noqa: E402
 from common import lines  # noqa: E402
 from common import buildoff  # noqa: E402
+from common.cores import cores, limit_threads  # noqa: E402
 from common.status import HERMES_STAGES  # noqa: E402
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out', default=lines.out('hermes'))
-    ap.add_argument('--workers', type=int, default=max(1, ((os.cpu_count() or 1) - 6) // 2),
+    ap.add_argument('--workers', type=int, default=max(1, (cores() - 6) // 2),
                     help='CPU cores to use (default: half of all but 6; Orion gets the other half)')
     ap.add_argument('--fresh', action='store_true')
     a = ap.parse_args(argv)
+    # many processes on the cores, one maths thread each; or, flown on the GPU, one process with a few threads
+    limit_threads(max(2, cores() // 6) if lines.settings('hermes').get('gpu') else 1)
     buildoff.ensure('hermes')                       # (a line that builds off another: what it starts from)
     w = ['--workers', str(a.workers), '--out', a.out, '--resume', '--then']
     return steps.run('hermes', HERMES_STAGES, [(skill, ['train_hermes/train_es.py', '--skill', skill] + w)
