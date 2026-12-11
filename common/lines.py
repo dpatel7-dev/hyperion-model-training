@@ -96,7 +96,12 @@ LINES = {
                               'crews': 3000, 'charging': 1500, 'buildings': 1500, 'portfolios': 1000},
                      'distill': 12000, 'rank': 64, 'alpha': 128, 'lr': 1e-4, 'micro': 4, 'accum': 8, 'most': 3072,
                      'epochs': 0.4,          # (the first 40% of one pass over its 61,000 practice examples: a whole pass was 13 hours on an H200)
-                     'questions': 1200, 'held': 300, 'hf_copy': True},
+                     'questions': 1200, 'held': 300, 'hf_copy': True,
+                     # nyx-retrained (train_phaethon/retrain.py): from Phaethon-Nyx's own LoRA, on fresh practice that plans
+                     # whole nights with Hermes (home_plan), says what it assumed, and explains Hermes's decisions
+                     'retrain': {'tag': 'nyx-retrained', 'distill': 1500, 'epochs': 0.8, 'lr': 5e-5,
+                                 'data': {'money': 1000, 'tables': 1000, 'company': 1000, 'deliveries': 300, 'home': 1200, 'nights': 2000,
+                                          'missing': 300, 'crews': 400, 'charging': 250, 'buildings': 250, 'portfolios': 150, 'think': 0.3}}},
         'code': {'brain': 'Qwen/Qwen3.8-27B', 'learn': True, 'tasks': 'mbpp', 'attempts': 2, 'rank': 32, 'alpha': 64, 'lr': 1e-4,
                  'epochs': 2, 'most': 12288, 'accum': 16},
     },
@@ -153,8 +158,8 @@ LINES = {
         'orion': {'routes': {'hidden': 96, 'generations': 900, 'pairs': 32, 'maps': 64, 'stops': 30},
                   'crews': {'hidden': 96, 'generations': 500, 'pairs': 32, 'maps': 64, 'company': COMPANY_AEGIS}},
         'phaethon': {'base': 'Qwen/Qwen3-8B', 'teacher': 'brain',
-                     'data': {'money': 16000, 'tables': 16000, 'company': 20000, 'deliveries': 4000, 'home': 2000, 'missing': 2000, 'think': 0.35,
-                              'crews': 6000, 'charging': 2500, 'buildings': 2500, 'portfolios': 2000},
+                     'data': {'money': 16000, 'tables': 16000, 'company': 20000, 'deliveries': 4000, 'home': 2000, 'nights': 2500, 'missing': 2000,
+                              'think': 0.35, 'crews': 6000, 'charging': 2500, 'buildings': 2500, 'portfolios': 2000},
                      'distill': 8000, 'rank': 64, 'alpha': 128, 'lr': 5e-5, 'micro': 4, 'accum': 8, 'most': 4096,
                      'questions': 1200, 'held': 300, 'hf_copy': True},
         'code': {'brain': 'Qwen/Qwen3.8-27B', 'learn': True, 'tasks': 'mbpp', 'attempts': 3, 'rank': 32, 'alpha': 64, 'lr': 5e-5,
