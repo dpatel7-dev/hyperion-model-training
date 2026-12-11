@@ -105,5 +105,63 @@ class NightTalks(unittest.TestCase):
                 json.dumps(m)
 
 
+class CheckBeforeSaving(unittest.TestCase):
+    """Aether (and every line that builds off another) is checked against the earlier line's Phaethon before it's saved."""
+
+    @staticmethod
+    def report(after, before):
+        return {'after': [{'ok': x} for x in after], 'before': [{'ok': x} for x in before]}
+
+    def test_the_verdict(self):
+        V = retrain.verdict
+        self.assertTrue(V(self.report([1, 1, 1, 1, 0], [1, 1, 0, 1, 1])))
+        self.assertFalse(V(self.report([1, 0, 1, 1, 1], [0, 0, 0, 0, 0])))            # the first four must pass
+        self.assertTrue(V(self.report([1, 1, 1, 1, 0], [1, 1, 1, 1, 1])))              # a retrain: one slip is fine...
+        self.assertFalse(V(self.report([1, 1, 1, 1, 0], [1, 1, 1, 1, 1]), match_old=True))   # ...a new line must match
+        self.assertTrue(V(self.report([1, 1, 1, 1, 1], [1, 1, 1, 1, 1]), match_old=True))
+
+    def test_aether_is_checked_against_phaethon_nyx(self):
+        from train_phaethon import all as A
+        self.assertEqual(A.STEPS[-1][0], 'check')
+        self.assertEqual(A.earlier_phaethon('aether'), 'dpateldev7/phaethon-nyx')
+        self.assertIsNone(A.earlier_phaethon('nyx'))
+        self.assertIsNone(A.earlier_phaethon('primal'))
+
+    def test_a_line_with_nothing_before_it_passes_the_check_step(self):
+        from train_phaethon import all as A
+        old = os.environ.pop('HYPERION_LINE', None)
+        try:
+            os.environ['HYPERION_LINE'] = 'nyx'
+            with tempfile.TemporaryDirectory() as out:
+                self.assertEqual(A.check(out), 0)
+        finally:
+            os.environ.pop('HYPERION_LINE', None)
+            if old is not None:
+                os.environ['HYPERION_LINE'] = old
+
+    def test_aether_and_lambda_practise_everything_the_retrain_added(self):
+        R = lines.LINES['nyx']['phaethon']['retrain']['data']
+        for data in (lines.LINES['aether']['phaethon']['data'], lines.PLANNED['lambda']['phaethon']['data']):
+            for kind in lines.RETRAINED:
+                self.assertGreater(data.get(kind, 0), 0, kind)
+            for kind in R:
+                self.assertIn(kind, data)
+
+    def test_lambda_is_planned_but_cannot_be_trained_or_served(self):
+        self.assertNotIn('lambda', lines.LINES)
+        self.assertNotIn('lambda', lines.public())
+        self.assertNotIn('aegis', json.dumps(lines.PLANNED['lambda']).lower())
+        old = os.environ.get('HYPERION_LINE')
+        os.environ['HYPERION_LINE'] = 'lambda'
+        try:
+            with self.assertRaises(SystemExit):
+                lines.current()
+        finally:
+            if old is None:
+                os.environ.pop('HYPERION_LINE', None)
+            else:
+                os.environ['HYPERION_LINE'] = old
+
+
 if __name__ == '__main__':
     unittest.main()

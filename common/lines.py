@@ -176,6 +176,29 @@ LINES['aether-lts'] = dict(LINES['aether'], name='Aether-LTS', when='with Aether
                            gpu='nothing to train: Aether 1.0, kept as it is', price=0, hours='0')
 LINES['aether-lts'].pop('builds_off')
 
+# What every Phaethon practises since nyx-retrained (December 2026): planning a whole night with Hermes (home_plan),
+# saying what it assumed, and explaining what Hermes decided. Each line's Phaethon data has every one of these.
+RETRAINED = ['home', 'nights', 'missing', 'money', 'tables', 'company', 'deliveries', 'crews', 'charging', 'buildings', 'portfolios']
+
+# Lines that are planned but not set up to train yet. They aren't in LINES, so nothing (the studio, the API, Helios,
+# the website's catalogue) can start or serve them, and they're trained only when Dhruv says go.
+PLANNED = {
+    'lambda': {
+        'name': 'Lambda', 'when': 'after Aether, in its own batch', 'status': 'later', 'icon': 'lambda',
+        'needs': 'Dhruv\'s go-ahead (nothing trains before it)',
+        # the redesign starts here: each model general in its field, and strong in it
+        'fields': {'kepler': 'math of every kind, checked by running it',
+                   'orion': 'logistics and management: routes, schedules, people, stock and projects, solved exactly and checked',
+                   'hermes': 'quick, deep and reliable tasks of any kind, with an instant mode and a think-first mode',
+                   'phaethon': 'a general chatbot with its own written character: warm, direct, honest about what it doesn\'t know',
+                   'code': 'an ultra-strong coder, trained on real projects with real tests'},
+        'base': 'the strongest open-weight model when it trains (Kimi K3.1 Pro in December 2026), with a Max mode',
+        # everything the Nyx retrain changed comes along: the same practice kinds, and the check before anything is saved
+        'phaethon': {'data': dict(LINES['aether']['phaethon']['data']), 'check': 'train_phaethon/retrain.py CHECKS, at least as well '
+                     'as the line before'},
+    },
+}
+
 # What each model is, for people: the studio's cards, the website's model pages, the API and Helios.
 ABOUT = {
     'kepler': {'for': 'numbers you can trust, and a quant', 'color': '#8c8cff',
