@@ -31,6 +31,10 @@ repo('phaethon')
 from kepler import jobs  # noqa: E402
 from phaethon.agent import SYSTEM  # noqa: E402
 from phaethon.tools import CALC, DELIVERIES, HOME, LOOK, Tools  # noqa: E402
+try:                                                          # (Phaethon from before the night planner doesn't have it)
+    from phaethon.tools import HOME_PLAN  # noqa: E402
+except ImportError:
+    HOME_PLAN = None
 try:                                                          # (Phaethon from before Nyx doesn't have these)
     from phaethon.tools import BUILDING, CHARGE, JOBS, PORTFOLIO  # noqa: E402
 except ImportError:
@@ -86,6 +90,8 @@ def specs(r, have_orion=True, nyx=()):
         s.append(DELIVERIES)
     if r.random() < 0.3:
         s.append(HOME)
+    if HOME_PLAN and r.random() < 0.3:
+        s.append(HOME_PLAN)
     for spec in nyx:                                          # the add-ons' tools, when this line has them
         if r.random() < 0.3:
             s.append(spec)
@@ -172,23 +178,174 @@ def delivery_chat(r, tools, think, k, root):
              'reasoning': thought('I\'ll pass on the plan.', think)}]
 
 
-def home_chat(r, think):
+ACT_WORDS = {'off': 'leave the heat pump off', 'heat low': 'heat on low', 'heat high': 'heat on full',
+             'cool low': 'cool on low', 'cool high': 'cool on full'}
+
+
+def _home_reason(act, a):
+    """Hermes's reason for a decision (hermes/live.py says it with every decision; this is for a Hermes without it)."""
+    try:
+        from hermes.live import reason
+    except ImportError:
+        return ''
+    return reason(act, a['inside'], a['outside'], a['someone_home'], a.get('minutes_until_home', 0), a['price'], a.get('price_soon', a['price']))
+
+
+def home_chat(r, tools, think):
+    """What the heat pump should do right now: Hermes decides (its trained pilot when it's here, else the ordinary rule
+    with Hermes's own reasons), and Phaethon says what that means and why, in plain words."""
     inside, outside = round(r.uniform(14, 28), 1), round(r.uniform(-8, 34), 1)
-    home, hour, price = r.random() < 0.7, round(r.uniform(0, 23.75) * 4) / 4, r.choice([0.13, 0.13, 0.36])
-    lo, hi = (20.5, 23.5) if home else (16, 28)
-    act = 'heat high' if inside < lo - 2 else 'heat low' if inside < lo else 'cool high' if inside > hi + 2 else 'cool low' if inside > hi else 'off'
-    args = {'inside': inside, 'outside': outside, 'someone_home': home, 'minutes_until_home': 0 if home else r.choice([30, 90, 240]),
-            'price': price, 'price_soon': r.choice([0.13, 0.36]), 'hour': hour}
+    home, hour, price = r.random() < 0.6, round(r.uniform(0, 23.75) * 4) / 4, r.choice([0.12, 0.13, 0.15, 0.22, 0.36])
+    args = {'inside': inside, 'outside': outside, 'someone_home': home, 'minutes_until_home': 0 if home else r.choice([15, 30, 45, 90, 240]),
+            'price': price, 'price_soon': r.choice([price, price, 0.13, 0.36]), 'hour': hour}
     q = r.choice(['It\'s %s°C inside and %s°C out, %s. What should the heat pump do?',
-                  'Inside %s°C, outside %s°C, %s. Heat, cool or nothing?']) % (inside, outside, 'we\'re home' if home else 'nobody\'s home')
+                  'Inside %s°C, outside %s°C, %s. Heat, cool or nothing?',
+                  'Should the heating be on? %s°C in the house, %s°C outside, %s.']) % (
+        inside, outside, 'we\'re home' if home else 'nobody\'s home' + (' for another %d minutes' % args['minutes_until_home'] if r.random() < 0.7 else ''))
+    if not home and 'minutes' not in q:
+        q += ' (Back in %d minutes.)' % args['minutes_until_home']
     q += ' (It\'s %s, power is $%.2f/kWh.)' % ('%d:%02d' % (int(hour), int(hour % 1 * 60)), price)
-    shown = '%s (Hermes chose %s)' % (act, act)
+    shown = tools.run('home_decision', args) if tools.home_model and os.path.exists(tools.home_model) else None
+    if not shown or shown.startswith('error'):
+        lo, hi = (20.5, 23.5) if home else (16, 28)
+        act = 'heat high' if inside < lo - 2 else 'heat low' if inside < lo else 'cool high' if inside > hi + 2 else 'cool low' if inside > hi else 'off'
+        why = _home_reason(act, args)
+        shown = '%s (Hermes chose %s%s)' % (act, act, ': ' + why if why else '')
+    act = shown.split(' (', 1)[0]
+    why = shown.split(': ', 1)[1].rstrip(')') if ': ' in shown else ''
+    shield = 'safety shield changed it' in shown
+    answer = 'Hermes says %s for now' % ACT_WORDS.get(act, act)
+    answer += (': ' + why + '.') if why else '.'
+    if shield:
+        answer += ' (Its safety rules came first: it had chosen something else.)'
+    if not home and act == 'off':
+        answer += r.choice([' Want me to plan the whole night, so you can see when it starts heating and what it costs?',
+                            ' If you tell me when you\'re back and how cold it gets tonight, I can plan the whole night.', ''])
     return [{'role': 'user', 'content': q},
             {'role': 'assistant', 'content': '', 'tool_calls': [{'name': 'home_decision', 'arguments': args}],
              'reasoning': thought('Hermes decides this, with its safety rules.', think)},
             {'role': 'tool', 'content': shown},
-            {'role': 'assistant', 'content': 'Hermes says: %s.' % act + ('' if act == 'off' else ' (Its safety rules always come first.)'),
-             'reasoning': thought('Pass on what Hermes chose.', think)}]
+            {'role': 'assistant', 'content': answer[0].upper() + answer[1:],
+             'reasoning': thought('Hermes chose %s; I\'ll say what that means and why.' % act, think)}]
+
+
+VAGUE_NIGHTS = ('Keep a house warm through a winter night as cheaply as it can.', 'How should I heat my house tonight to save money?',
+                'Plan my heating for tonight.', 'It\'s going to be freezing tonight. What should the heat pump do overnight?',
+                'What\'s the cheapest way to keep the house warm overnight?', 'Run the heating tonight for me, as cheaply as you can.')
+
+
+def _num(text, after, default=None):
+    import re
+    m = re.search(re.escape(after) + r'\s*\$?(-?[\d.]+)', text)
+    return float(m.group(1).rstrip('.')) if m else default
+
+
+def nights_chat(r, tools, think):
+    """A whole night of a home's heating: Hermes flies it (home_plan), and Phaethon sums it up. When the question
+    gives no numbers, Phaethon uses ordinary ones and says plainly what it assumed, never pretending they're the
+    person's own."""
+    vague = r.random() < 0.4
+    winter = r.random() < 0.85
+    outside = r.choice([-12, -8, -5, -3, -1, 0, 2, 4]) if winter else r.choice([8, 10, 12])
+    args = {'inside': r.choice([17, 18, 18.5, 19, 19.5, 20, 21]), 'outside': outside}
+    if vague:
+        q = r.choice(VAGUE_NIGHTS)
+        args.update(inside=19, outside=r.choice([-5, -3, 0]) if winter else 8, start='21:00', until='7:00', someone_home=True, price=0.15)
+        assumed = ['19°C inside now', '%g°C outside, dropping to %g°C by 5 am' % (args['outside'], args['outside'] - 4),
+                   'someone home all night', 'power at $0.15/kWh', 'an average house', 'from 9 pm to 7 am']
+    else:
+        start = r.choice([20, 21, 21.5, 22, 23])
+        until = r.choice([6, 6.5, 7, 7.5, 8])
+        args.update(start=wrap_clock(start), until=wrap_clock(until))
+        bits = ['it\'s %g°C inside and %g°C out' % (args['inside'], outside)]
+        if r.random() < 0.5:
+            args['outside_low'] = outside - r.choice([2, 3, 4, 6])
+            bits.append('it\'ll drop to %g°C' % args['outside_low'])
+        if r.random() < 0.5:
+            args['someone_home'] = False
+            args['minutes_until_home'] = r.choice([20, 30, 45, 60, 90])
+            bits.append('nobody\'s home until %s' % wrap_clock(start + args['minutes_until_home'] / 60))
+        else:
+            args['someone_home'] = True
+        if r.random() < 0.35:
+            args['leave'] = wrap_clock(r.choice([6.5, 7, 7.5]))
+            if hours_of(args['leave']) >= hours_of(args['until']):
+                args.pop('leave')
+            else:
+                bits.append('we leave at %s' % args['leave'])
+        args['price'] = r.choice([0.11, 0.13, 0.15, 0.18, 0.24, 0.32])
+        bits.append('power is $%.2f/kWh' % args['price'])
+        if r.random() < 0.35:
+            args['night_price'] = r.choice([0.06, 0.08, 0.1])
+            bits.append('$%.2f from 11 pm to 7 am' % args['night_price'])
+        if r.random() < 0.4:
+            args['house'] = r.choice(['leaky', 'snug'])
+            bits.append('the house is %s' % ('drafty' if args['house'] == 'leaky' else 'well insulated'))
+        q = r.choice(['Plan the heating from %s to %s: %s.', 'Heat the house cheaply from %s until %s. %s.',
+                      'What should the heat pump do tonight, %s to %s? %s.']) % (wrap_clock(start), wrap_clock(until), _cap('; '.join(bits)))
+        assumed = [] if 'house' in args else ['an average house (tell me if it\'s drafty or well insulated)']
+    shown = tools.run('home_plan', args)
+    if shown.startswith('error'):
+        return None
+    lines_ = shown.splitlines()
+    hours_ = [ln for ln in lines_ if ln.startswith('  ')]
+    kwh = _num(shown, 'Electricity: ', 0)
+    cost = _num(shown.split('Electricity:', 1)[1], 'kWh, ', 0)
+    after = shown.split('ordinary thermostat:', 1)[1] if 'ordinary thermostat:' in shown else ''
+    plain = _num(after, 'kWh, ', None) if after else None
+    plain_cold = _num(after, 'below 20°C for ', 0) if after else 0
+    coldest = _num(shown, 'coldest ', None)
+    below = _num(shown, 'below 20°C for ', 0)
+    by = 'Hermes' if shown.startswith('Planned by Hermes') else 'the ordinary thermostat (Hermes isn\'t trained here yet)'
+    out = []
+    if assumed:
+        out.append(('I don\'t have your house\'s numbers, so I assumed ' if vague else 'I assumed ') + _and(assumed) +
+                   ('. Tell me yours and I\'ll plan it again.' if vague else '.'))
+    out.append('Here\'s the night %s planned, deciding every 5 minutes:' % by)
+    out += hours_
+    if coldest is not None:
+        if 'not 20°C yet when they arrive' in shown:
+            out.append('It starts warming the house before you\'re back, but it\'s a little under 20°C when you walk in and gets there soon after.')
+        elif 'already 20°C or warmer' in shown:
+            out.append('It\'s warm (20°C or more) by the time you\'re back.')
+        out.append('While someone\'s home, %s.' % ('it never drops below 20°C' if not below else
+                                                    'the coldest it gets is %.1f°C, and it\'s under 20°C for %d minutes in all' % (coldest, below)))
+    if plain is None:
+        vs = ''
+    elif plain - cost >= 0.01:
+        vs = ', $%.2f less than an ordinary thermostat' % (plain - cost)
+    elif cost - plain >= 0.01:
+        vs = ', $%.2f more than an ordinary thermostat%s' % (cost - plain, ', which would leave you under 20°C for %d minutes' % plain_cold
+                                                             if plain_cold > below else '')
+    else:
+        vs = ', about what an ordinary thermostat would cost'
+    out.append('It uses %.1f kWh, about $%.2f%s.' % (kwh, cost, vs))
+    if args.get('night_price') is not None and 'heat' in ' '.join(hours_[-4:]):
+        out.append('Most of the heating falls in the cheap night hours.')
+    return [{'role': 'user', 'content': q},
+            {'role': 'assistant', 'content': '', 'tool_calls': [{'name': 'home_plan', 'arguments': args}],
+             'reasoning': thought('A whole night: Hermes can fly it 5 minutes at a time with home_plan.' +
+                                  (' They gave no numbers, so I\'ll use ordinary ones and say so.' if vague else ''), think)},
+            {'role': 'tool', 'content': shown},
+            {'role': 'assistant', 'content': '\n'.join(out), 'reasoning': thought('I\'ll show the plan and sum it up.', think)}]
+
+
+def _cap(text):
+    return text[:1].upper() + text[1:]
+
+
+def _and(items):
+    return items[0] if len(items) == 1 else ', '.join(items[:-1]) + ' and ' + items[-1]
+
+
+def wrap_clock(h):
+    m = int(round(float(h) * 60)) % (24 * 60)
+    return '%d:%02d' % (m // 60, m % 60)
+
+
+def hours_of(t):
+    h, m = str(t).split(':')
+    return int(h) + int(m) / 60
 
 
 # ── Nyx: the add-ons' tools ──────────────────────────────────────────────────────────────────────────────
@@ -368,6 +525,8 @@ def main(argv=None):
     ap.add_argument('--company', type=int, default=D['company'])
     ap.add_argument('--deliveries', type=int, default=D['deliveries'])
     ap.add_argument('--home', type=int, default=D['home'])
+    ap.add_argument('--nights', type=int, default=D.get('nights', 0), help='a whole night of a home\'s heating (home_plan)')
+    ap.add_argument('--models', default=None, help='a line\'s trained files (hermes/hermes-home.npz, orion/crew.npz...): the tools use them')
     ap.add_argument('--missing', type=int, default=D['missing'])
     ap.add_argument('--crews', type=int, default=D.get('crews', 0), help='Nyx: crews\' days, and re-planning them')
     ap.add_argument('--charging', type=int, default=D.get('charging', 0), help='Nyx: charging a car or a fleet')
@@ -379,7 +538,13 @@ def main(argv=None):
     for d in ('tables', 'stops', 'crews', 'markets'):
         os.makedirs(os.path.join(args.out, d), exist_ok=True)
     r = random.Random(args.seed)
-    tools = Tools(args.out)
+    have_files = {'home': 'hermes/hermes-home.npz', 'routes': 'orion/orion.npz', 'crew': 'orion/crew.npz', 'ev': 'hermes/hermes-ev.npz',
+                  'building': 'hermes/hermes-building.npz', 'trader': 'kepler/trader-base.npz'}
+    models = {k: os.path.join(args.models, rel) for k, rel in have_files.items()
+              if args.models and os.path.exists(os.path.join(args.models, rel))}
+    if models:
+        print('The tools use these trained files: %s' % ', '.join(sorted(models)), flush=True)
+    tools = Tools(args.out, models)
     if args.portfolios and PORTFOLIO and tools.kepler and not os.path.exists(tools._trader_path()):
         import subprocess                                      # Kepler's base trader: about a minute, on the CPU
         print('Making Kepler\'s base trader for the portfolio questions (about a minute)...', flush=True)
@@ -393,7 +558,7 @@ def main(argv=None):
     nyx = [spec for kind, spec in (('crews', JOBS), ('charging', CHARGE), ('buildings', BUILDING), ('portfolios', PORTFOLIO))
            if getattr(args, kind) and have[kind]]
     plan = [('money', args.money), ('tables', args.tables), ('company', args.company), ('deliveries', args.deliveries if tools.orion else 0),
-            ('home', args.home), ('missing', args.missing)] + [(kind, getattr(args, kind) if have[kind] else 0)
+            ('home', args.home), ('nights', args.nights if HOME_PLAN and tools.hermes else 0), ('missing', args.missing)] + [(kind, getattr(args, kind) if have[kind] else 0)
                                                                for kind in ('crews', 'charging', 'buildings', 'portfolios')]
     path = os.path.join(args.out, 'tools.jsonl')
     k = 0
@@ -410,7 +575,9 @@ def main(argv=None):
                 elif kind == 'deliveries':
                     msgs = delivery_chat(r, tools, think, k, args.out)
                 elif kind == 'home':
-                    msgs = home_chat(r, think)
+                    msgs = home_chat(r, tools, think)
+                elif kind == 'nights':
+                    msgs = nights_chat(r, tools, think)
                 elif kind == 'crews':
                     msgs = jobs_chat(r, tools, think, k, args.out)
                 elif kind == 'charging':
@@ -426,7 +593,7 @@ def main(argv=None):
                 if not msgs:
                     continue
                 s = specs(r, bool(tools.orion), nyx)
-                for need in ({'deliveries': DELIVERIES, 'home': HOME, 'crews': JOBS, 'charging': CHARGE, 'buildings': BUILDING,
+                for need in ({'deliveries': DELIVERIES, 'home': HOME, 'nights': HOME_PLAN, 'crews': JOBS, 'charging': CHARGE, 'buildings': BUILDING,
                               'portfolios': PORTFOLIO}.get(kind),):
                     if need and need not in s:
                         s.append(need)
