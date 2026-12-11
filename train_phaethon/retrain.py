@@ -86,7 +86,17 @@ def ask(model, tok, messages, tools, most=400):
     return said, calls
 
 
-def check(old, new, start, out):
+def verdict(report, match_old=False):
+    """Does the new one pass? It has to plan the nights, decide the moment and still do the sums (the first four),
+    with at most one slip in all. With match_old (a new line's Phaethon against the line before), it also has to do
+    at least as well as the old one."""
+    after = sum(r['ok'] for r in report['after'])
+    before = sum(r['ok'] for r in report.get('before') or [])
+    must = all(r['ok'] for r in report['after'][:4])
+    return must and after >= len(report['after']) - 1 and (not match_old or after >= before)
+
+
+def check(old, new, start, out, match_old=False):
     """The same questions to the old Phaethon and the new one. Writes check.json; True if the new one passes."""
     import torch
     from common.paths import repo
@@ -127,9 +137,7 @@ def check(old, new, start, out):
     night = report['after'][0]
     if night.get('answer'):
         print('\nAsked "%s", the new one says:\n%s\n' % (night['question'], night['answer']), flush=True)
-    # it has to plan the nights, decide the moment and still do the sums; at most one slip elsewhere
-    must = all(r['ok'] for r in report['after'][:4])
-    return must and passed >= len(CHECKS) - 1
+    return verdict(report, match_old)
 
 
 def save(line, tag, out, api=None):
