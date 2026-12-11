@@ -98,7 +98,9 @@ class Status:
         self._last = now
         self.s['updated'] = now
         os.makedirs(self.root, exist_ok=True)
-        tmp = path(self.job, self.root) + '.tmp'
+        # each process writes its own temporary file: two steps of one job running at once (Kepler-Aegis's trading
+        # base and its quant, December 11) used to share one, and the second os.replace crashed the first
+        tmp = '%s.%d.tmp' % (path(self.job, self.root), os.getpid())
         with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(self.s, f)
         os.replace(tmp, path(self.job, self.root))
