@@ -153,10 +153,19 @@ class CheckBeforeSaving(unittest.TestCase):
             if line.get('builds_off') and 'phaethon' in line:
                 self.assertLessEqual(line['phaethon'].get('epochs', 1.0), 0.5, name)
 
+    def test_lambda_plans_a_workspace_for_every_model_and_euclid(self):
+        L = lines.PLANNED['lambda']
+        self.assertIn('euclid', L['fields'])
+        self.assertEqual(set(L['workspaces']), set(L['fields']))
+        self.assertEqual(lines.PLANNED['ano']['builds_off'], 'lambda')
+        self.assertIn('euclid', lines.PLANNED['ano']['families'])
+        self.assertNotIn('ano', lines.LINES)
+
     def test_lambda_is_planned_but_cannot_be_trained_or_served(self):
         self.assertNotIn('lambda', lines.LINES)
         self.assertNotIn('lambda', lines.public())
         self.assertNotIn('aegis', json.dumps(lines.PLANNED['lambda']).lower())
+        self.assertNotIn('aegis', json.dumps(lines.PLANNED['ano']).lower())
         old = os.environ.get('HYPERION_LINE')
         os.environ['HYPERION_LINE'] = 'lambda'
         try:
