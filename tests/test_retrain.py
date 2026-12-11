@@ -147,6 +147,12 @@ class CheckBeforeSaving(unittest.TestCase):
             for kind in R:
                 self.assertIn(kind, data)
 
+    def test_a_line_that_builds_off_another_takes_part_of_a_pass(self):
+        # Aether starts from Nyx's Phaethon: a whole pass over its ~199,000 turns was about 40 hours
+        for name, line in lines.LINES.items():
+            if line.get('builds_off') and 'phaethon' in line:
+                self.assertLessEqual(line['phaethon'].get('epochs', 1.0), 0.5, name)
+
     def test_lambda_is_planned_but_cannot_be_trained_or_served(self):
         self.assertNotIn('lambda', lines.LINES)
         self.assertNotIn('lambda', lines.public())

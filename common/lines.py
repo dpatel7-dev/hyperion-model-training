@@ -161,6 +161,9 @@ LINES = {
                      'data': {'money': 16000, 'tables': 16000, 'company': 20000, 'deliveries': 4000, 'home': 2000, 'nights': 2500, 'missing': 2000,
                               'think': 0.35, 'crews': 6000, 'charging': 2500, 'buildings': 2500, 'portfolios': 2000},
                      'distill': 8000, 'rank': 64, 'alpha': 128, 'lr': 5e-5, 'micro': 4, 'accum': 8, 'most': 4096,
+                     # a quarter of one pass over its ~199,000 practice turns (about 1,550 steps): it starts from Nyx's
+                     # Phaethon, so it doesn't need the whole pass (that was about 40 hours on an H200 shared with Kepler)
+                     'epochs': 0.25,
                      'questions': 1200, 'held': 300, 'hf_copy': True},
         'code': {'brain': 'Qwen/Qwen3.8-27B', 'learn': True, 'tasks': 'mbpp', 'attempts': 3, 'rank': 32, 'alpha': 64, 'lr': 5e-5,
                  'epochs': 1, 'most': 12288, 'accum': 16},
