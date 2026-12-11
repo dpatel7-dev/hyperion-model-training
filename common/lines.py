@@ -194,11 +194,27 @@ PLANNED = {
                    'orion': 'logistics and management: routes, schedules, people, stock and projects, solved exactly and checked',
                    'hermes': 'quick, deep and reliable tasks of any kind, with an instant mode and a think-first mode',
                    'phaethon': 'a general chatbot with its own written character: warm, direct, honest about what it doesn\'t know',
-                   'code': 'an ultra-strong coder, trained on real projects with real tests'},
+                   'code': 'an ultra-strong coder, trained on real projects with real tests',
+                   'euclid': 'makes 3D models in OpenSCAD: writes, renders, measures, checks and fixes them (new with Lambda)'},
+        # each model works in its own workspace, and writes down every step it takes there (the way Euclid's
+        # record.json does), so Helios can show what it did next to the chat
+        'workspaces': {'kepler': 'a notebook, like Jupyter: each step a cell of code and what it printed',
+                       'hermes': 'its own app: every decision it made, why, and what happened after',
+                       'orion': 'a planning board: the routes, the schedule and the people, as it builds the plan',
+                       'phaethon': 'a whiteboard: what it\'s working through, and which model it asked for what',
+                       'code': 'an editor, like VS Code: every file it changed (as a diff) and every test it ran',
+                       'euclid': 'an OpenSCAD workspace: every version of the model, its renders, measurements and checks '
+                                 '(github.com/dpatel7-dev/Euclid)'},
         'base': 'the strongest open-weight model when it trains (Kimi K3.1 Pro in December 2026), with a Max mode',
         # everything the Nyx retrain changed comes along: the same practice kinds, and the check before anything is saved
         'phaethon': {'data': dict(LINES['aether']['phaethon']['data']), 'check': 'train_phaethon/retrain.py CHECKS, at least as well '
                      'as the line before'},
+    },
+    'ano': {
+        # the general line after Lambda, named for the new year: what Lambda learned, for everyone
+        'name': 'Ano', 'when': 'after Lambda', 'status': 'later', 'builds_off': 'lambda',
+        'needs': 'Dhruv\'s go-ahead (nothing trains before it)',
+        'families': ['kepler', 'hermes', 'orion', 'phaethon', 'code', 'euclid'],
     },
 }
 
