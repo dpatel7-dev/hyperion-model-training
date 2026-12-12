@@ -24,6 +24,7 @@ import time
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 import studio  # noqa: E402
+from common import lines  # noqa: E402
 from common import status as S  # noqa: E402
 
 EVERY = 60
@@ -72,12 +73,35 @@ def tick(state, now, every=EVERY):
     return state['spent']
 
 
+GOING = ('running', 'starting')
+FINISHED = ('done', 'ready')              # (Phaethon Code is "ready" once it has learned and its brain is up)
+
+
 def everything_done():
-    """Every model this pod trains has finished (and, if it saves by itself, is saved)."""
-    if any(studio.job_state(j)[0] != 'done' for j in studio.TRAINING):
+    """Nothing this pod started is still going, and the saver has saved what finished. A model this pod never started
+    doesn't count (a pod that only trains Phaethon Code doesn't wait for the other four), and Phaethon Code does
+    (the pod used to stop while it was still to come)."""
+    states = {j: studio.job_state(j)[0] for j in studio.ORDER}
+    started = {j: s for j, s in states.items() if s != 'new'}
+    if not started or any(s in GOING for s in started.values()):
         return False
     saver = studio.saver_state()
     return not saver or saver.get('state') in ('done', 'off')
+
+
+def unfinished():
+    """The models this pod started that stopped without finishing (they failed, or were stopped)."""
+    states = {j: studio.job_state(j)[0] for j in studio.ORDER}
+    return [j for j, s in states.items() if s not in ('new',) + GOING + FINISHED]
+
+
+def done_note(spent):
+    left = unfinished()
+    if not left:
+        return 'Everything trained and saved, at about $%.2f.' % spent
+    names = ' and '.join(lines.name(j) for j in left)
+    return ('Nothing was still running, at about $%.2f: what finished is saved, but %s stopped without finishing '
+            '(see logs/). ' % (spent, names))
 
 
 def stop_pod(state):
@@ -128,6 +152,7 @@ def main(argv=None):
     write(state)
     print('Guarding the spending: about $%.2f so far, stops at $%.2f%s.' % (
         tick(state, time.time(), a.every), a.most, ', then stops the pod' if a.stop_pod else ''), flush=True)
+    calm = 0
     while True:
         spent = tick(state, time.time(), a.every)
         if spent >= a.most - a.price * SAVE_ROOM:
@@ -145,8 +170,10 @@ def main(argv=None):
             write(state)
             print(state['note'], flush=True)
             return 0
-        if a.stop_pod and everything_done():
-            state.update(state='done', note='Everything trained and saved, at about $%.2f.' % spent)
+        quiet = everything_done() if a.stop_pod else False
+        calm = calm + 1 if quiet else 0              # two looks in a row: a job being restarted isn't "nothing running"
+        if calm >= 2:
+            state.update(state='done', note=done_note(spent))
             write(state)
             stop_pod(state)
             write(state)

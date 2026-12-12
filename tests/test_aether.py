@@ -136,6 +136,24 @@ class Guard(unittest.TestCase):
         self.assertAlmostEqual(st['seconds'], 180)
         self.assertEqual(st['spent'], 0.5)
 
+    def _done(self, states, saver='done'):
+        from tools import guard
+        with mock.patch.object(guard.studio, 'job_state', side_effect=lambda j, *a: (states.get(j, 'new'), {})), \
+                mock.patch.object(guard.studio, 'saver_state', return_value={'state': saver}):
+            return guard.everything_done(), guard.unfinished()
+
+    def test_it_waits_for_phaethon_code_too(self):
+        four = {'kepler': 'done', 'phaethon': 'done', 'orion': 'done', 'hermes': 'done'}
+        self.assertEqual(self._done(dict(four, code='running'), saver='watching'), (False, []))
+        self.assertEqual(self._done(dict(four, code='ready')), (True, []))
+        self.assertEqual(self._done(dict(four, code='failed')), (True, ['code']))      # nothing left running: stop, and say so
+
+    def test_a_pod_that_only_trains_code_doesnt_wait_for_the_rest(self):
+        self.assertEqual(self._done({'code': 'running'}, saver='watching'), (False, []))
+        self.assertEqual(self._done({'code': 'ready'}), (True, []))
+        self.assertEqual(self._done({}), (False, []))                                 # nothing started yet
+        self.assertEqual(self._done({'code': 'ready'}, saver='saving'), (False, []))  # not saved yet
+
     def test_it_stops_the_pod_with_runpodctl(self):
         from tools import guard
         ran = []
