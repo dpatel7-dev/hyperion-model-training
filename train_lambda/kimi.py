@@ -71,6 +71,8 @@ def start(wait=5400):
         with open(PIDFILE, 'w') as f:
             f.write(str(p.pid))
         print('Starting Kimi K3.1 Pro on %d GPUs (the first time it downloads about 1.6 TB)...' % settings()['gpus'], flush=True)
+    if wait <= 0:                                            # (started in the background: wait for it later)
+        return True
     end = time.time() + wait
     while time.time() < end:
         if models():

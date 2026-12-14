@@ -37,6 +37,7 @@ Its money stop counts from when it starts (plus `--spent`), and it stops teachin
 2. In the pod:
 
    ```bash
+   (command -v git >/dev/null || (apt-get update && apt-get install -y git))     # (the vLLM image may not have git)
    cd /workspace && git clone https://github.com/dpatel7-dev/hyperion-model-training && cd hyperion-model-training
    mkdir -p logs && nohup python3 train_lambda/teacher.py --spent 2 > logs/lambda-teacher.log 2>&1 &
    ```
@@ -45,7 +46,10 @@ Its money stop counts from when it starts (plus `--spent`), and it stops teachin
    tags Aether 1.0 (Aether-LTS).
 3. Watch: `cat out-lambda/status/teacher.json` (state, counts, spent) and `tail logs/lambda-teacher*.log logs/kimi.log`.
 
-If Kimi doesn't come up, nothing is taught: it says so, stops Kimi and stops the pod.
+It starts Kimi first, in the background, and gets everything else ready while the 1.6 TB downloads (OpenSCAD,
+the Python parts, then three checks: Euclid makes and measures a 20 mm cube, the code tasks load, and the everyday
+questions load). If any check fails, it stops Kimi and the pod right away, before the expensive part, and the reason
+stays in `teacher.json`. If Kimi doesn't come up, nothing is taught: it says so, stops Kimi and stops the pod.
 
 ## 2. The students (`students.py`)
 

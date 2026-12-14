@@ -68,6 +68,33 @@ def prepare():
     subprocess.call([sys.executable, '-m', 'pip', 'install', '-q', 'runpod', 'hf_transfer'])     # (stopping the pod; fast downloads)
 
 
+def ready_checks():
+    """Everything the three need, tried while Kimi downloads (so a problem costs minutes, not hours): Euclid renders and
+    checks a cube in OpenSCAD, Phaethon Code's tasks are made and its box runs a test, and Phaethon's questions load.
+    Returns a list of problems (empty: all good)."""
+    problems = []
+    env = dict(os.environ, HYPERION_LINE='lambda')
+    sys.path.insert(0, os.path.join(HERE, 'vendor'))
+    try:
+        import tempfile
+        from euclid.workspace import Workspace
+        ws = Workspace(tempfile.mkdtemp(), 'a 20 mm cube')
+        ws.write('cube.scad', 'cube(20);', why='a check')
+        if not ws.check('cube.scad', {'size': [20, 20, 20], 'pieces': 1, 'on_bed': True})['passed']:
+            problems.append('Euclid: OpenSCAD rendered a 20 mm cube that didn\'t pass its check')
+    except Exception as e:
+        problems.append('Euclid: %s' % str(e)[:200])
+    r = subprocess.run([sys.executable, '-u', 'train_code/tasks.py', '--out', lines.out('code', 'lambda')], cwd=HERE, env=env,
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        problems.append('Phaethon Code\'s tasks: %s' % (r.stdout + r.stderr)[-300:])
+    r = subprocess.run([sys.executable, '-c', 'from train_lambda import practice_phaethon as P; print(len(P.questions(50)))'],
+                       cwd=HERE, env=env, capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout.strip().isdigit() or int(r.stdout.strip()) < 25:
+        problems.append('Phaethon\'s questions: %s' % (r.stdout + r.stderr)[-300:])
+    return problems
+
+
 def stop_pod():
     pod = os.environ.get('RUNPOD_POD_ID')
     if not pod:
@@ -113,16 +140,24 @@ def main(argv=None):
         st.update(k, spent=spent())
         write(st)
 
-    say(note='getting ready (OpenSCAD, the repos, the packages)')
+    say('kimi', 'starting Kimi K3.1 Pro (the first time: about 1.6 TB to download); getting the rest ready meanwhile')
+    kimi.start(wait=0)                                       # (in the background: it downloads while the rest gets ready)
     if not a.skip_prepare:
         prepare()
-    say('kimi', 'starting Kimi K3.1 Pro (the first time: about 1.6 TB to download)')
+    problems = ready_checks()
+    if problems:
+        say('failed', 'not ready, so Kimi is stopped before it costs more: ' + '; '.join(problems))
+        kimi.stop()
+        if not a.keep_pod:
+            say(note='%s. Then: %s' % (st['note'], stop_pod()))     # (keep why it stopped)
+        return 1
+    say('kimi', 'all three are ready to be taught; waiting for Kimi K3.1 Pro to come up')
     left = max(600, int(until - time.time()))
     if not kimi.start(wait=min(left, 5400)):
         say('failed', 'Kimi K3.1 Pro didn\'t come up: nothing was taught (see logs/kimi.log)')
         kimi.stop()
         if not a.keep_pod:
-            say(note=stop_pod())
+            say(note='%s. Then: %s' % (st['note'], stop_pod()))     # (keep why it stopped)
         return 1
     st['how'] = kimi.probe()
     say('teaching', 'Kimi is up: teaching Phaethon, Phaethon Code and Euclid at once, until %s' % time.strftime('%H:%M', time.localtime(until)))
@@ -131,15 +166,12 @@ def main(argv=None):
     os.makedirs(logs, exist_ok=True)
     jobs = {
         'phaethon': [sys.executable, '-u', 'train_lambda/practice_phaethon.py', '--until', str(until)],
-        'code': [sys.executable, '-u', 'train_code/tasks.py', '--out', lines.out('code', 'lambda')],
+        'code': [sys.executable, '-u', 'train_code/practice.py', '--brain', kimi.URL, '--threads', '32', '--until', str(until)],
         'euclid': [sys.executable, '-u', 'train_lambda/practice_euclid.py', '--until', str(until)],
     }
     procs = {}
     for job, cmd in jobs.items():
         log = open(os.path.join(logs, 'lambda-teacher-%s.log' % job), 'a')
-        if job == 'code':                                    # (its tasks first, then its practice, one after the other)
-            cmd = ['bash', '-c', '%s && %s' % (' '.join(cmd), ' '.join([sys.executable, '-u', 'train_code/practice.py', '--brain', kimi.URL,
-                                                                          '--threads', '32', '--until', str(until)]))]
         procs[job] = subprocess.Popen(cmd, cwd=HERE, env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                       start_new_session=True)
     while any(p.poll() is None for p in procs.values()):
@@ -163,7 +195,7 @@ def main(argv=None):
         say('failed', 'couldn\'t save to Hugging Face (%s): the files are still on the pod, in out-lambda/' % str(e)[:200])
         return 1                                             # (keep the pod: its files aren't saved anywhere else)
     if not a.keep_pod:
-        say('done', stop_pod())
+        say('done', '%s. Then: %s' % (st['note'], stop_pod()))
     return 0 if all(counts.values()) else 1
 
 

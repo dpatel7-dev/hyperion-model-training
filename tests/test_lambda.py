@@ -92,6 +92,98 @@ class Teacher(unittest.TestCase):
         self.assertIsNone(plain(bad, 'x', []))
 
 
+class TeacherRun(unittest.TestCase):
+    """The whole teacher stage with Kimi, the three practices, Hugging Face and the pod all pretend."""
+    def test_it_teaches_saves_and_stops_the_pod(self):
+        from unittest import mock
+        from train_lambda import fetch, kimi, teacher
+        top = tempfile.mkdtemp()
+        sent, stopped, procs = [], [], []
+
+        class Proc:
+            def __init__(self, cmd, **k):
+                job = 'phaethon' if 'practice_phaethon' in ' '.join(cmd) else 'euclid' if 'practice_euclid' in ' '.join(cmd) else 'code'
+                p = fetch.local(job)
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, 'a') as f:
+                    f.write('{"messages": []}\n{"messages": []}\n')
+                self.returncode = 0
+                procs.append(job)
+
+            def poll(self):
+                return 0
+
+        with mock.patch.object(fetch, 'HERE', top), mock.patch.object(teacher, 'HERE', top), \
+                mock.patch.object(kimi, 'start', return_value=True), mock.patch.object(kimi, 'probe', return_value={'false': {}}), \
+                mock.patch.object(kimi, 'stop'), mock.patch.object(teacher, 'prepare'), mock.patch.object(teacher, 'ready_checks', return_value=[]), \
+                mock.patch.object(teacher.subprocess, 'Popen', Proc), mock.patch.object(fetch, 'upload', lambda report: sent.append(report) or ['teacher/report.json']), \
+                mock.patch.object(teacher, 'stop_pod', lambda: stopped.append(1) or 'stopped the pod'), mock.patch.object(teacher.time, 'sleep'):
+            self.assertEqual(teacher.main(['--spent', '2']), 0)
+            st = json.load(open(os.path.join(top, 'out-lambda', 'status', 'teacher.json')))
+        self.assertEqual(sorted(procs), ['code', 'euclid', 'phaethon'])
+        self.assertEqual(sent[0]['counts'], {'phaethon': 2, 'code': 2, 'euclid': 2})
+        self.assertEqual(stopped, [1])
+        self.assertEqual(st['state'], 'done')
+        self.assertGreaterEqual(st['spent'], 2)
+
+    def test_a_problem_found_while_kimi_downloads_stops_it_early(self):
+        from unittest import mock
+        from train_lambda import kimi, teacher
+        top = tempfile.mkdtemp()
+        stopped = []
+        with mock.patch.object(teacher, 'HERE', top), mock.patch.object(kimi, 'start', return_value=True) as start, \
+                mock.patch.object(kimi, 'stop') as kstop, mock.patch.object(teacher, 'prepare'), \
+                mock.patch.object(teacher, 'ready_checks', return_value=['Euclid: no OpenSCAD']), \
+                mock.patch.object(teacher, 'stop_pod', lambda: stopped.append(1) or 'stopped the pod'):
+            self.assertEqual(teacher.main([]), 1)
+            st = json.load(open(os.path.join(top, 'out-lambda', 'status', 'teacher.json')))
+        self.assertEqual(start.call_args_list[0].kwargs, {'wait': 0})                # (Kimi started first, in the background)
+        self.assertEqual(len(start.call_args_list), 1)                                # (never waited for)
+        kstop.assert_called()
+        self.assertEqual(stopped, [1])
+        self.assertIn('Euclid: no OpenSCAD', st['note'])
+
+
+class Practices(unittest.TestCase):
+    def test_phaethons_answers_are_kept_only_when_finished_and_plain(self):
+        from unittest import mock
+        from train_lambda import kimi
+        fake_agent = types.ModuleType('phaethon.agent'); fake_agent.SYSTEM = 'You are Phaethon.'
+        fake_tools = types.ModuleType('phaethon.tools'); fake_tools.CALC = {'type': 'function', 'function': {'name': 'calc'}}; fake_tools.LOOK = {'type': 'function', 'function': {'name': 'look'}}
+        replies = iter([({'content': 'Paris.'}, 'stop'), ({'content': 'cut off'}, 'length'), ({'content': '', 'tool_calls': [{}]}, 'tool_calls'),
+                        ({'content': 'Because light scatters.', 'reasoning': 'Rayleigh'}, 'stop')] + [({'content': 'ok'}, 'stop')] * 50)
+        with mock.patch.dict(sys.modules, {'phaethon': types.ModuleType('phaethon'), 'phaethon.agent': fake_agent, 'phaethon.tools': fake_tools}), \
+                mock.patch('common.paths.repo', lambda name: None):
+            import importlib
+            P = importlib.import_module('train_lambda.practice_phaethon')
+            out = os.path.join(tempfile.mkdtemp(), 'general.jsonl')
+            with mock.patch.object(P, 'questions', lambda n, seed=0: ['Capital of France?', 'Q2', 'Q3', 'Why is the sky blue?']), \
+                    mock.patch.object(kimi, 'ask', lambda *a, **k: next(replies)), mock.patch.object(P, 'Status', mock.MagicMock()):
+                self.assertEqual(P.main(['--out', out, '--count', '2', '--threads', '1', '--think', '1.0']), 0)
+        sys.modules.pop('train_lambda.practice_phaethon', None)
+        rows = [json.loads(ln) for ln in open(out)]
+        self.assertEqual([r['messages'][-1]['content'] for r in rows], ['Paris.', 'Because light scatters.'])
+        self.assertEqual(rows[1]['messages'][-1]['reasoning_content'], 'Rayleigh')            # (its thinking, kept)
+        self.assertIn('Honest about what you don\'t know', rows[0]['messages'][0]['content'])  # (in its character)
+
+    def test_euclids_runs_are_kept_only_when_they_check_out(self):
+        from unittest import mock
+        from train_lambda import practice_euclid as E
+        results = {'lambda-0000-cube': [{'done': True, 'passed': False, 'messages': []},
+                                        {'done': True, 'passed': True, 'messages': [{'role': 'system', 'content': 's'}, {'role': 'user', 'content': 'task + check'}]}],
+                   'lambda-0001-box': [{'done': False, 'passed': None, 'messages': []}] * 2}
+        def run(task, chat, ws=None, steps=0, expect=None):
+            tid = [k for k in results if results[k]][0]
+            return results[tid].pop(0)
+        fake = (types.SimpleNamespace(run=run), types.SimpleNamespace(SPECS=[{'type': 'function'}]), lambda folder, task: None)
+        out = tempfile.mkdtemp()
+        with mock.patch.object(E, 'euclid', lambda: fake), mock.patch.object(E, 'Status', mock.MagicMock()):
+            self.assertEqual(E.main(['--out', out, '--count', '2', '--threads', '1']), 0)
+        rows = [json.loads(ln) for ln in open(os.path.join(out, 'practice.jsonl'))]
+        self.assertEqual([(r['id'], r['tries']) for r in rows], [('lambda-0000-cube', 2)])
+        self.assertEqual(rows[0]['messages'][1]['content'], E.euclid_tasks.make(1)[0]['task'])     # (the person's words, not the check)
+
+
 class Fetching(unittest.TestCase):
     def setUp(self):
         from train_lambda import fetch
