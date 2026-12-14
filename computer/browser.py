@@ -62,7 +62,7 @@ class _Parse(html.parser.HTMLParser):
             self.in_title = True
         if self.skip:
             return
-        if tag in BLOCK:
+        if tag in BLOCK and tag != 'tr':                      # (a table's rows: one line each, no blank between)
             self.out.append('\n')
         if tag in ('td', 'th'):
             self.out.append(' | ' if self.cell else '')
