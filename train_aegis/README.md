@@ -37,6 +37,21 @@ RunPod > Pods > **B200**, the PyTorch template (about $6-9 an hour; note the pri
 private). Every model's progress, time left, its numbers, its log, the GPU, what it has cost so far and where it
 stops.
 
+### Finishing Kepler's trading base on a CPU pod (about $0.60)
+
+Kepler's trading base needs no GPU. The B200 run stopped it at round 1,260 of 3,200; `finish_trading_base.py` gets
+the saved files from Hugging Face, carries on from them on every core (about 3 seconds a round on 8 cores, against
+23 on one), saves every 20 minutes and at the end, then stops the pod. RunPod > Pods > CPU, **8 vCPU
+Compute-Optimized** (about $0.28 an hour), image `python:3.12`, env `HF_TOKEN` (a RunPod secret) and
+`HYPERION_LINE=aegis`:
+
+    git clone https://github.com/dpatel7-dev/hyperion-model-training && git clone https://github.com/dpatel7-dev/Kepler
+    cd hyperion-model-training && pip install -q numpy huggingface_hub runpod
+    mkdir -p logs && nohup python3 train_aegis/finish_trading_base.py --price 0.28 --most 3.5 > logs/finish.log 2>&1 &
+
+How it's going: `cat out-aegis/status/finish.json`. Lambda's Kepler starts from both trading bases, so finish this
+before Lambda's students start.
+
 ## 2. Your own Kimi K3: the full model, only while it's answering, and quick to wake (peachytime)
 
 Phaethon-Aegis and Phaethon-Code-Aegis are one endpoint: the full Kimi K3 (its own MXFP4 weights, about 1.5 TB) on

@@ -8,8 +8,12 @@ couple of minutes on the CPU.
 
 It saves out/kepler/trader-base.npz and trader-base-short.npz: copy them into Kepler's runs/kepler/, and
 `python3 trade.py learn YOUR-PRICES.csv` specialises one on your market (on the Arty, if you like).
+
+Each round's tries are scored on every CPU core this machine lets it use (--workers; the same answers as one core,
+since scoring has no randomness). Aegis's 256-wide bases take about 23 seconds a round on one core.
 """
 import argparse
+import multiprocessing as mp
 import os
 import sys
 import time
@@ -19,6 +23,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
 from common import buildoff, lines  # noqa: E402
+from common.cores import cores  # noqa: E402
 from common.status import KEPLER_STAGES, Status  # noqa: E402
 
 repo('kepler')
@@ -31,6 +36,26 @@ except ImportError:
 import hyperion_engine  # noqa: E402
 
 BASES = [('trader-base', LONG, 'holding only'), ('trader-base-short', SHORT, 'able to short')]
+_W = {}                       # (what the worker processes score with: forked, so the made-up markets aren't copied)
+
+
+def _score(job):
+    pick, theta = job
+    return trade.learning_score(_W['t'], _W['eng'], _W['pf'][pick], _W['pc'][pick], theta)
+
+
+def scorer(a, t, eng, pf, pc):
+    """(score(pick), close): score(pick) scores a round's tries on the markets picked, on a.workers cores."""
+    n = max(1, min(a.workers, 2 * a.pairs))
+    if n == 1 or 'fork' not in mp.get_all_start_methods():
+        def one(pick):
+            f, c = pf[pick], pc[pick]
+            return lambda tries: [trade.learning_score(t, eng, f, c, th) for th in tries]
+        return one, (lambda: None)
+    _W.update(t=t, eng=eng, pf=pf, pc=pc)
+    pool = mp.get_context('fork').Pool(n)
+    print('scoring each round on %d cores' % n, flush=True)
+    return (lambda pick: lambda tries: pool.map(_score, [(pick, th) for th in tries])), (lambda: (pool.terminate(), pool.join()))
 
 
 def learn(name, choices, a, eng, status, done_before):
@@ -60,10 +85,19 @@ def learn(name, choices, a, eng, status, done_before):
     _, hold, _, hold_d = trade.evaluate(t, eng, cf, cc)
     rng = np.random.default_rng(a.seed + es.t)
     t0, said = time.time(), None
+    score, close = scorer(a, t, eng, pf, pc)
+    try:
+        said = rounds(name, a, t, es, eng, rng, score, cf, cc, hold, hold_d, best, path, last, status, done_before, t0)
+    finally:
+        close()
+    return said
+
+
+def rounds(name, a, t, es, eng, rng, score, cf, cc, hold, hold_d, best, path, last, status, done_before, t0):
+    said = None
     for g in range(es.t, a.generations):
         pick = rng.choice(a.pool, a.markets, replace=False)
-        f, c = pf[pick], pc[pick]
-        es.generation(lambda tries: [trade.learning_score(t, eng, f, c, th) for th in tries])
+        es.generation(score(pick))
         t.set_flat(es.theta)
         status.update(step=done_before + g + 1)
         if (g + 1) % 10 == 0 or g + 1 == a.generations:
@@ -96,6 +130,7 @@ def main(argv=None):
     ap.add_argument('--only', choices=[b[0] for b in BASES], help='just one of the two')
     ap.add_argument('--out', default=lines.out('kepler'))
     ap.add_argument('--seed', type=int, default=0)
+    ap.add_argument('--workers', type=int, default=cores(), help='CPU cores to score each round on (the same answers on any number)')
     ap.add_argument('--then', action='store_true', help=argparse.SUPPRESS)       # (more steps follow: Aegis's quant)
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)

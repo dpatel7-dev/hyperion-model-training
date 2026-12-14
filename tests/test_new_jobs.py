@@ -34,6 +34,25 @@ def run(*argv, status=None):
     return subprocess.run([sys.executable] + list(argv), cwd=HERE, env=env, capture_output=True, text=True, timeout=900)
 
 
+class hub_module:
+    """Puts in a stand-in huggingface_hub (just CommitOperationAdd, what finish_trading_base uses) where it isn't
+    installed, and takes only that out again (patching all of sys.modules would drop numpy's parts)."""
+    def __enter__(self):
+        import types
+        try:
+            import huggingface_hub  # noqa: F401
+            self.added = False
+        except ImportError:
+            m = types.ModuleType('huggingface_hub')
+            m.CommitOperationAdd = lambda path_in_repo, path_or_fileobj: types.SimpleNamespace(path_in_repo=path_in_repo)
+            sys.modules['huggingface_hub'] = m
+            self.added = True
+
+    def __exit__(self, *exc):
+        if self.added:
+            sys.modules.pop('huggingface_hub', None)
+
+
 class TestSteps(unittest.TestCase):
     def test_steps_carry_on_and_say_when_they_fail(self):
         with tempfile.TemporaryDirectory() as d:
@@ -72,6 +91,91 @@ class TestNewModels(unittest.TestCase):
             self.assertEqual((st['state'], st['stage'], st['step']), ('done', 'trading base', 4))
             again = run('train_kepler/trading_base.py', '--generations', '2', '--out', d, status=os.path.join(d, 'status'))
             self.assertIn('done already', again.stdout)
+
+    @unittest.skipUnless(has('kepler', 'trade.py'), 'needs the Kepler with its trading half')
+    def test_kepler_trading_base_gets_the_same_answers_on_several_cores(self):
+        import numpy as np
+        got = {}
+        for workers in ('1', '3'):
+            with tempfile.TemporaryDirectory() as d:
+                r = run('train_kepler/trading_base.py', '--generations', '3', '--pool', '6', '--markets', '3', '--pairs', '3',
+                        '--hidden', '8', '--only', 'trader-base', '--workers', workers, '--out', d, status=os.path.join(d, 'status'))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                if workers != '1':
+                    self.assertIn('on 3 cores', r.stdout)
+                got[workers] = np.load(os.path.join(d, 'trader-base-last.npz'))['theta']
+        self.assertTrue(np.array_equal(got['1'], got['3']))
+
+    @unittest.skipUnless(has('kepler', 'trade.py'), 'needs the Kepler with its trading half')
+    def test_aegis_trading_base_carries_on_from_hugging_face_and_stops_the_pod(self):
+        import shutil
+        from unittest import mock
+        from train_aegis import finish_trading_base as F
+        small = ['--pool', '4', '--markets', '2', '--pairs', '2', '--hidden', '8']
+        hub = tempfile.mkdtemp()                                   # (what's on Hugging Face: trader-base at round 2)
+        r = run('train_kepler/trading_base.py', '--generations', '2', '--only', 'trader-base', '--out', hub, *small,
+                status=os.path.join(hub, 'status'))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        commits, stopped = [], []
+
+        class Hub:
+            def list_repo_files(self, repo):
+                return ['kepler/' + n for n in os.listdir(hub) if n.endswith('.npz')] + ['kepler/kepler.hyp.npz']
+
+            def hf_hub_download(self, repo, name, local_dir):
+                os.makedirs(os.path.join(local_dir, 'kepler'), exist_ok=True)
+                shutil.copy(os.path.join(hub, os.path.basename(name)), os.path.join(local_dir, name))
+
+            def create_commit(self, repo, ops, commit_message):
+                commits.append((repo, sorted(o.path_in_repo for o in ops), commit_message))
+
+        d = tempfile.mkdtemp()
+        out = os.path.join(d, 'out-aegis', 'kepler')
+        env = {'HYPERION_LINE': 'aegis', 'HYPERION_STATUS': os.path.join(d, 'status')}
+        with mock.patch.dict(os.environ, env), hub_module():
+            code = F.main(['--price', '0.28', '--most', '3.5', '--out', out, '--train', '--generations', '4'] + small,
+                          api=Hub(), stop=lambda note: stopped.append(1) or note.update(note='Stopped the pod.'), look=0.2)
+            st = json.load(open(os.path.join(d, 'out-aegis', 'status', 'finish.json')))
+            import numpy as np
+            rounds = [int(np.load(os.path.join(out, n))['t']) for n in ('trader-base-last.npz', 'trader-base-short-last.npz')]
+        self.assertEqual(code, 0, open(os.path.join(F.HERE, 'logs', 'trading-base.log')).read()[-2000:])
+        self.assertEqual(rounds, [4, 4])                           # (carried on from round 2, then the short one)
+        self.assertEqual(st['got'], ['trader-base.npz', 'trader-base-last.npz'])
+        self.assertEqual((st['state'], st['round'], st['of']), ('done', 8, 8))
+        self.assertEqual(commits[-1][0], 'dpateldev7/hyperion-aegis')
+        self.assertEqual(commits[-1][1], ['kepler/' + n for n in sorted(F.FILES)])
+        self.assertEqual(stopped, [1])
+        self.assertIn('Stopped the pod.', st['note'])
+
+    def test_aegis_trading_base_stops_by_its_money_limit_and_still_saves(self):
+        from unittest import mock
+        from train_aegis import finish_trading_base as F
+        commits, stopped = [], []
+
+        class Hub:
+            def list_repo_files(self, repo):
+                return []
+
+            def create_commit(self, repo, ops, commit_message):
+                commits.append(commit_message)
+
+        d = tempfile.mkdtemp()
+        out = os.path.join(d, 'out-aegis', 'kepler')
+        os.makedirs(out)
+        with open(os.path.join(out, 'trader-base.npz'), 'wb') as f:
+            f.write(b'x')
+        proc = mock.MagicMock()
+        proc.poll.return_value = None
+        proc.returncode = -15
+        with mock.patch.dict(os.environ, {'HYPERION_LINE': 'aegis'}), mock.patch.object(F.subprocess, 'Popen', return_value=proc), \
+                hub_module():
+            code = F.main(['--price', '1', '--most', '0.1', '--out', out], api=Hub(), stop=lambda note: stopped.append(1), look=0)
+            st = json.load(open(os.path.join(d, 'out-aegis', 'status', 'finish.json')))
+        self.assertEqual(code, 1)
+        proc.terminate.assert_called_once()
+        self.assertEqual(st['state'], 'stopped')
+        self.assertEqual(commits, ['Kepler trading base: round 0 of 3200'])
+        self.assertEqual(stopped, [1])
 
     @unittest.skipUnless(has('orion', 'orion/crew.py'), 'needs the Orion with crews')
     def test_orion_crews(self):
