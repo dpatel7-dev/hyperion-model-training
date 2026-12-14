@@ -141,7 +141,7 @@ class CheckBeforeSaving(unittest.TestCase):
 
     def test_aether_and_lambda_practise_everything_the_retrain_added(self):
         R = lines.LINES['nyx']['phaethon']['retrain']['data']
-        for data in (lines.LINES['aether']['phaethon']['data'], lines.PLANNED['lambda']['phaethon']['data']):
+        for data in (lines.LINES['aether']['phaethon']['data'], lines.LINES['lambda']['phaethon']['data']):
             for kind in lines.RETRAINED:
                 self.assertGreater(data.get(kind, 0), 0, kind)
             for kind in R:
@@ -150,33 +150,33 @@ class CheckBeforeSaving(unittest.TestCase):
     def test_a_line_that_builds_off_another_takes_part_of_a_pass(self):
         # Aether starts from Nyx's Phaethon: a whole pass over its ~199,000 turns was about 40 hours
         for name, line in lines.LINES.items():
-            if line.get('builds_off') and 'phaethon' in line:
+            if line.get('builds_off') and 'phaethon' in line and line['phaethon'].get('teacher') != 'kimi':
                 self.assertLessEqual(line['phaethon'].get('epochs', 1.0), 0.5, name)
 
-    def test_lambda_plans_a_workspace_for_every_model_and_euclid(self):
-        L = lines.PLANNED['lambda']
-        self.assertIn('euclid', L['fields'])
+    def test_lambda_has_a_workspace_for_every_model_and_euclid(self):
+        L = lines.LINES['lambda']
+        self.assertEqual(lines.families('lambda'), lines.FAMILY + ['euclid'])
         self.assertEqual(set(L['workspaces']), set(L['fields']))
+        self.assertEqual(set(L['fields']), set(lines.families('lambda')))
         self.assertEqual(lines.PLANNED['ano']['builds_off'], 'lambda')
         self.assertIn('euclid', lines.PLANNED['ano']['families'])
         self.assertNotIn('ano', lines.LINES)
 
-    def test_lambda_is_planned_but_cannot_be_trained_or_served(self):
-        self.assertNotIn('lambda', lines.LINES)
-        self.assertNotIn('lambda', lines.public())
-        self.assertNotIn('aegis', json.dumps(lines.PLANNED['lambda']).lower())
+    def test_lambda_never_names_the_hidden_line_in_public(self):
+        self.assertIn('lambda', lines.public())
+        pub = json.dumps(lines.catalogue()).lower()
+        self.assertNotIn('aegis', pub)
+        for key in ('fields', 'workspaces', 'gpu', 'name', 'when'):
+            self.assertNotIn('aegis', json.dumps(lines.LINES['lambda'][key]).lower())
+        self.assertNotIn('aegis', json.dumps(lines.NEW['lambda']).lower() + json.dumps(lines.SIZES['lambda']).lower())
         self.assertNotIn('aegis', json.dumps(lines.PLANNED['ano']).lower())
-        old = os.environ.get('HYPERION_LINE')
-        os.environ['HYPERION_LINE'] = 'lambda'
-        try:
-            with self.assertRaises(SystemExit):
-                lines.current()
-        finally:
-            if old is None:
-                os.environ.pop('HYPERION_LINE', None)
-            else:
-                os.environ['HYPERION_LINE'] = old
 
+    def test_lambda_stays_under_its_money_stop(self):
+        L = lines.LINES['lambda']
+        T = L['teacher']
+        self.assertLessEqual(T['most'], L['most'])
+        self.assertLess(T['price'] * T['hours'], T['most'])            # the teacher's plan fits inside its own stop
+        self.assertEqual(L['most'], 450)                                # what Dhruv approved
 
 if __name__ == '__main__':
     unittest.main()

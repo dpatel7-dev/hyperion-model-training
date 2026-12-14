@@ -18,10 +18,11 @@ from common import buildoff, lines  # noqa: E402
 
 
 class Lines(unittest.TestCase):
-    def test_nyx_is_trained_and_the_api_uses_it(self):
+    def test_aether_is_trained_and_the_api_uses_it(self):
         self.assertEqual(lines.LINES['nyx']['status'], 'trained')
-        self.assertEqual(lines.latest(), 'nyx')
-        self.assertEqual([l['id'] for l in lines.catalogue()['lines']], ['primal', 'nyx', 'aether', 'aether-lts'])
+        self.assertEqual(lines.LINES['aether']['status'], 'trained')
+        self.assertEqual(lines.latest(), 'aether')
+        self.assertEqual([l['id'] for l in lines.catalogue()['lines']], ['primal', 'nyx', 'aether', 'aether-lts', 'lambda'])
         self.assertNotIn('aegis', [l['id'] for l in lines.catalogue()['lines']])
 
     def test_aether_is_nyx_sized_so_it_can_start_from_nyx(self):

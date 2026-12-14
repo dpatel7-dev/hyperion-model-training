@@ -26,6 +26,21 @@ NEED = {
 }
 
 
+def need(job, line=None):
+    """What this model starts from in this line: NEED, and the GPU halves when the line has them (Kepler's quant,
+    Orion's route solver) and the line it builds off made them."""
+    got = list(NEED.get(job, []))
+    try:
+        mine = lines.settings(job, line)
+    except KeyError:
+        return got
+    if job == 'kepler' and mine.get('quant'):
+        got.append('kepler/quant.pt')
+    if job == 'orion' and mine.get('solver'):
+        got.append('orion/solver.pt')
+    return got
+
+
 def source(line=None):
     """The line this one builds off (None: it starts from nothing)."""
     got = os.environ.get('HYPERION_FROM', '').strip().lower() or lines.get(line).get('builds_off')
@@ -58,7 +73,7 @@ def ensure(job, line=None, fetch=None):
         return None
     line = line or lines.current()
     top = start_dir(line)
-    missing = [rel for rel in NEED[job] if not os.path.exists(os.path.join(top, rel))]
+    missing = [rel for rel in need(job, line) if not os.path.exists(os.path.join(top, rel))]
     if not missing:
         return top
     got, down = [], []

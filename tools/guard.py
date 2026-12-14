@@ -117,6 +117,14 @@ def stop_pod(state):
                 return True
         except (OSError, subprocess.SubprocessError):
             continue
+    try:                                                     # (an image without runpodctl: RunPod's Python library)
+        import runpod
+        runpod.api_key = os.environ.get('RUNPOD_API_KEY')
+        runpod.stop_pod(pod)
+        state['note'] = 'Stopped the pod (%s).' % pod
+        return True
+    except Exception:
+        pass
     state['note'] = 'Couldn\'t stop the pod by itself: stop it on runpod.io (Pods > your pod > Stop).'
     return False
 

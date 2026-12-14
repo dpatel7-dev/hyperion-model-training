@@ -27,7 +27,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.paths import repo  # noqa: E402
-from common import lines  # noqa: E402
+from common import buildoff, lines  # noqa: E402
 from common.status import ORION_STAGES, Status  # noqa: E402
 
 repo('orion')
@@ -327,6 +327,11 @@ def main(argv=None):
     model = Solver(a.dim, a.layers, a.heads).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-6)
     start, best = 0, -float('inf')
+    first = None if os.path.exists(path) else buildoff.start_file('orion', 'solver.pt')     # (a line that builds off another)
+    if first:
+        z = torch.load(first, map_location=dev, weights_only=False)
+        model.load_state_dict(z['state'])                   # its weights, with a fresh schedule
+        buildoff.say('orion', 'starts from the earlier line\'s route solver')
     if a.resume and os.path.exists(path):
         z = torch.load(path, map_location=dev, weights_only=False)
         model.load_state_dict(z['state'])

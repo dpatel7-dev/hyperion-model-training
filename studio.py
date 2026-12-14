@@ -50,6 +50,8 @@ NYX = lines.current() != 'primal'
 LOGS = 'logs/' if not NYX else 'logs/%s-' % lines.current()
 LEARNS_CODE = bool(LINE['code'].get('learn'))
 CLUSTER = list(LINE.get('cluster', []))          # Aegis: Phaethon and Phaethon Code train on GPU clusters (train_aegis/)
+TAUGHT = bool(LINE.get('teacher'))               # Lambda: Kimi K3.1 Pro taught on its own pod first (train_lambda/)
+BIG = TAUGHT and LINE['phaethon'].get('learner') == '27b'      # Lambda's Phaethon: a LoRA on the 27B, like Phaethon Code's
 
 
 def _o(job, name):
@@ -78,8 +80,15 @@ JOBS = {
              'files': [(_o('code', 'practice.jsonl'), 'code/practice.jsonl')] if LEARNS_CODE else [],
              'folders': [(_o('code', 'lora'), '', 'code')] if LEARNS_CODE else []},
 }
-ORDER = ['kepler', 'phaethon', 'orion', 'hermes', 'code']
-TRAINING = [j for j in ['kepler', 'phaethon', 'orion', 'hermes'] if j not in CLUSTER]
+if BIG:                                          # Lambda's Phaethon: its LoRA in a repo of its own, and its check
+    JOBS['phaethon']['files'] = [(_o('phaethon', 'check.json'), 'phaethon/check.json')]
+    JOBS['phaethon']['folders'] = [(_o('phaethon', 'lora'), '', 'phaethon')]
+if 'euclid' in LINE:                             # Lambda: Euclid, the sixth model (3D models in OpenSCAD)
+    JOBS['euclid'] = {'name': lines.name('euclid'), 'color': lines.ABOUT['euclid']['color'], 'for': lines.ABOUT['euclid']['for'],
+                      'log': LOGS + 'euclid.log', 'files': [(_o('euclid', 'practice.jsonl'), 'euclid/practice.jsonl')],
+                      'folders': [(_o('euclid', 'lora'), '', 'euclid')]}
+ORDER = ['kepler', 'phaethon', 'orion', 'hermes', 'code'] + (['euclid'] if 'euclid' in JOBS else [])
+TRAINING = [j for j in ['kepler', 'phaethon', 'orion', 'hermes'] + (['euclid'] if 'euclid' in JOBS else []) if j not in CLUSTER]
 SAVED = TRAINING + (['code'] if LEARNS_CODE and 'code' not in CLUSTER else [])          # the models that make files to save
 if CLUSTER:
     HINT = {'kepler': 'About 14-20 hours on this GPU: the 160M calculator, its trading base, then the quant across 48 markets.',
@@ -87,6 +96,13 @@ if CLUSTER:
             'orion': 'Routes and crews on the CPU\'s cores (company days up to 250 jobs), then the solver on the GPU: about 20-30 hours.',
             'hermes': 'Seven skills, pilots 512 wide, each flown on 24,000 worlds at once on the GPU: about 10-15 hours.',
             'code': 'The same Kimi K3 endpoint as Phaethon-Aegis: nothing to train here (train_aegis/README.md).'}
+elif TAUGHT:
+    HINT = {'kepler': 'Starts from the biggest Kepler so far (160M): about 3-4 hours on the GPU, its trading base, then the quant.',
+            'phaethon': 'Its tool practice, then a LoRA on the 27B from its teacher\'s answers (its turn on the GPU), then its check.',
+            'orion': 'Starts from the biggest Orion so far: routes and crews on the CPU\'s cores, then the route solver.',
+            'hermes': 'Starts from the widest pilots so far, flown on thousands of worlds at once on the GPU: about 3-4 hours.',
+            'code': 'A LoRA on the 27B from its teacher\'s fixes that passed (its turn on the GPU): about 1-2 hours.',
+            'euclid': 'A LoRA on the 27B from its teacher\'s 3D models that checked out (its turn on the GPU): about an hour.'}
 elif LINE.get('builds_off') or os.environ.get('HYPERION_FROM'):
     HINT = {'kepler': 'Starts from the earlier line\'s Kepler: about 2 hours on this GPU, then its trading base.',
             'phaethon': 'Starts from what the earlier Phaethon learned: about 5-6 hours (teacher, learning, checks).',
@@ -279,7 +295,7 @@ def job_state(job, root=None):
             return 'failed', {'error': 'it stopped before it began: press l to see why'}
         return ('starting' if running else 'new'), {}
     if st.get('state') == 'done':
-        if job == 'code':                              # Phaethon Code: "done" means its brain came up; is it still there?
+        if job == 'code' and not TAUGHT:               # Phaethon Code: "done" means its brain came up; is it still there?
             return ('ready' if code_brain_alive() else 'stopped'), st
         return 'done', st
     if st.get('state') == 'failed':                   # (a new run sets it back to running when it starts)
@@ -764,6 +780,12 @@ def start(job, base=None):
     elif job == 'hermes':
         cmd = [sys.executable, '-u', 'train_hermes/all.py']
         again = os.path.exists(os.path.join(HERE, lines.out('hermes')))
+    elif job == 'euclid':
+        cmd = [sys.executable, '-u', 'train_lambda/euclid.py']
+        again = os.path.exists(os.path.join(HERE, _o('euclid', 'practice.jsonl')))
+    elif job == 'phaethon' and BIG:
+        cmd = [sys.executable, '-u', 'train_lambda/phaethon.py']
+        again = os.path.exists(os.path.join(HERE, _o('phaethon', 'practice.jsonl')))
     elif job == 'code':
         if state == 'ready':
             return 'Phaethon Code\'s brain is already running.'

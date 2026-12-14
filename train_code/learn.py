@@ -3,6 +3,8 @@ tests passed (practice.py). It learns only from what Phaethon Code wrote (its re
 from the task, the files it read or what the commands said back.
 
     python3 train_code/learn.py              # out-nyx/code/lora/ (adapter_config.json, adapter_model.safetensors)
+    python3 train_code/learn.py --job euclid # Lambda: the same learning for Euclid, and for Phaethon (--job phaethon),
+                                             # on what their teacher did that checked out (train_lambda/)
 
 Then the brain runs with it on top: LORA=out-nyx/code/lora bash serve.sh (all.py does this), and on RunPod's API,
 vLLM loads the same adapter from Hugging Face.
@@ -69,11 +71,34 @@ def example(tok, row, most):
     return ids, learn
 
 
+WHAT = {'code': 'Phaethon Code, trained on %d attempts whose tests passed',
+        'euclid': 'Euclid, trained on %d 3D models that checked out (made in its OpenSCAD workspace)',
+        'phaethon': 'Phaethon, trained on %d conversations (its teacher\'s answers, and practice with its tools)'}
+
+
+def _job(argv):
+    for i, x in enumerate(argv or []):
+        if x == '--job' and i + 1 < len(argv):
+            return argv[i + 1]
+        if x.startswith('--job='):
+            return x.split('=', 1)[1]
+    return 'code'
+
+
+def _stages(job):
+    from common import status as S
+    return {'code': S.CODE_LEARN_STAGES, 'euclid': S.EUCLID_STAGES, 'phaethon': S.PHAETHON_STAGES}[job]
+
+
 def main(argv=None):
-    C = lines.settings('code')
+    argv = sys.argv[1:] if argv is None else argv
+    job = _job(argv)
+    C = lines.settings(job)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--base', default=C['brain'])
-    ap.add_argument('--out', default=lines.out('code'))
+    ap.add_argument('--job', default='code', choices=sorted(WHAT))
+    ap.add_argument('--base', default=C.get('brain') or C.get('base'))
+    ap.add_argument('--out', default=lines.out(job))
+    ap.add_argument('--data', help='the conversations to learn from (default: OUT/practice.jsonl)')
     ap.add_argument('--rank', type=int, default=C.get('rank', 32))
     ap.add_argument('--alpha', type=int, default=C.get('alpha', 64))
     ap.add_argument('--lr', type=float, default=C.get('lr', 1e-4))
@@ -87,13 +112,14 @@ def main(argv=None):
     from peft import LoraConfig, get_peft_model
     from transformers import AutoTokenizer
 
-    rows = [json.loads(ln) for ln in open(os.path.join(a.out, 'practice.jsonl'))]
+    data_path = a.data or os.path.join(a.out, 'practice.jsonl')
+    rows = [json.loads(ln) for ln in open(data_path) if ln.strip()]
     tok = AutoTokenizer.from_pretrained(a.base)
     data = [e for e in (example(tok, r, a.most) for r in rows) if e]
     if not data:
-        raise SystemExit('Nothing to learn from: practice.jsonl has no attempts that fit (%d rows).' % len(rows))
-    print('%d passed attempts to learn from (%d left out: too long, or unreadable)' % (len(data), len(rows) - len(data)), flush=True)
-    status = Status('code', CODE_LEARN_STAGES)
+        raise SystemExit('Nothing to learn from: %s has nothing that fits (%d rows).' % (data_path, len(rows)))
+    print('%d to learn from (%d left out: too long, or unreadable)' % (len(data), len(rows) - len(data)), flush=True)
+    status = Status(job, _stages(job))
     total = max(1, int(math.ceil(len(data) * a.epochs / a.accum)))
     status.stage('learning', total=total, unit='steps')
 
@@ -108,7 +134,7 @@ def main(argv=None):
     # newer attention layers call theirs
     cfg = LoraConfig(r=a.rank, lora_alpha=a.alpha, lora_dropout=0.0, target_modules='all-linear',
                      exclude_modules=r'.*(visual|vision|image|audio|mm_projector|merger).*', task_type='CAUSAL_LM')
-    was = buildoff.start_file('code', 'lora')
+    was = buildoff.start_file('code', 'lora') if job == 'code' and not lines.get().get('teacher') else None
     if was and os.path.exists(os.path.join(was, 'adapter_config.json')) and \
             json.load(open(os.path.join(was, 'adapter_config.json'))).get('r') == a.rank:
         from peft import PeftModel
@@ -118,7 +144,7 @@ def main(argv=None):
         model = get_peft_model(model, cfg)
     n = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print('LoRA rank %d: %s weights learn, on %s' % (a.rank, '{:,}'.format(n), a.base), flush=True)
-    status.update(about='%s · LoRA rank %d on %s · %d passed attempts' % (lines.name('code'), a.rank, a.base.split('/')[-1], len(data)), force=True)
+    status.update(about='%s · LoRA rank %d on %s · %d to learn from' % (lines.name(job), a.rank, a.base.split('/')[-1], len(data)), force=True)
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=a.lr, weight_decay=0.0)
     dev = next(model.parameters()).device
     order = []
@@ -154,9 +180,9 @@ def main(argv=None):
     where = os.path.join(a.out, 'lora')
     model.save_pretrained(where)
     with open(os.path.join(where, 'README.md'), 'w') as f:
-        f.write('# %s\n\nA LoRA (rank %d) for %s: Phaethon Code, trained on %d of its own attempts whose tests passed.\n'
-                'Serve it with vLLM: --enable-lora --lora-modules phaethon-code=THIS_FOLDER (or this Hugging Face repo).\n'
-                % (lines.name('code'), a.rank, a.base, len(data)))
+        f.write('# %s\n\nA LoRA (rank %d) for %s: %s.\n'
+                'Serve it with vLLM: --enable-lora --lora-modules %s=THIS_FOLDER (or this Hugging Face repo).\n'
+                % (lines.name(job), a.rank, a.base, WHAT[job] % len(data), lines.model_id(job)))
     print('saved %s/' % where, flush=True)
     status.stage_done()
 
