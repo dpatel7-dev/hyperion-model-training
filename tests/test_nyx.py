@@ -41,7 +41,7 @@ class Lines(unittest.TestCase):
         self.assertEqual(lines.out('kepler', 'primal'), os.path.join('out', 'kepler'))   # Primal's files stay where they were
         self.assertEqual(lines.out('kepler', 'nyx'), os.path.join('out-nyx', 'kepler'))
         cat = lines.catalogue()
-        self.assertEqual(len(cat["models"]), len(lines.public()) * len(lines.FAMILY))          # (Aegis is hidden)
+        self.assertEqual(len(cat["models"]), sum(len(lines.families(l)) for l in lines.public()))   # (Aegis is hidden)
         self.assertEqual({m["line"] for m in cat["models"]}, set(lines.public()))
 
     def test_primal_is_as_it_was_and_nyx_is_bigger(self):
@@ -228,7 +228,7 @@ class Sim(unittest.TestCase):
                 self.assertEqual(len(many['answers'][0]['actions']), 1)
                 self.assertIn('error', many['answers'][1])
                 self.assertIn('error', many['answers'][2])
-                self.assertIn('error', handler.handle({'input': {'do': 'batch', 'jobs': [{'do': 'list'}] * 51}}))
+                self.assertIn('error', handler.handle({'input': {'do': 'batch', 'line': 'nyx', 'jobs': [{'do': 'list'}] * 51}}))
                 # Phaethon's own tools, run here for Helios, with only the files sent along
                 t = handler.handle({'input': {'do': 'tools', 'line': 'nyx'}})
                 names = [x['function']['name'] for x in t['tools']]

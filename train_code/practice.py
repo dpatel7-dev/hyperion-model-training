@@ -82,6 +82,7 @@ def main(argv=None):
     ap.add_argument('--threads', type=int, default=16, help='tasks worked on at once (the brain takes them together)')
     ap.add_argument('--brain', default=os.environ.get('PHAETHON_BRAIN_URL', 'http://127.0.0.1:8000/v1'))
     ap.add_argument('--give-up-after', type=int, default=40, help='stop if none of the first N tasks pass')
+    ap.add_argument('--until', type=float, default=0, help='start no new task after this time (seconds since 1970: Lambda\'s teacher stage)')
     a = ap.parse_args(argv)
     tasks = [json.loads(ln) for ln in open(os.path.join(a.out, 'tasks.jsonl'))]
     path = os.path.join(a.out, 'practice.jsonl')
@@ -103,7 +104,7 @@ def main(argv=None):
     give_up = threading.Event()
 
     def one(t):
-        if give_up.is_set():
+        if give_up.is_set() or (a.until and time.time() > a.until):
             return None
         for k in range(a.attempts):
             try:

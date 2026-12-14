@@ -24,6 +24,13 @@ HERMES_STAGES = list(lines.settings('hermes')['skills'])        # the line's ski
 CODE_STAGES = ['waiting for the GPU', 'starting', 'ready']
 CODE_LEARN_STAGES = ['tasks', 'waiting for the GPU', 'practice', 'learning', 'ready']        # Phaethon-Code-Nyx: it learns
 PHAETHON_STAGES = ['practice data', 'everyday answers', 'learning', 'export', 'verifier']
+# Lambda: a teacher (Kimi K3.1 Pro) answers and practises on its own pod first (train_lambda/teacher.py), so on the
+# students' pod the three big ones only learn, one at a time on the GPU
+TAUGHT = bool(lines.get().get('teacher'))
+if TAUGHT:
+    CODE_LEARN_STAGES = ['from the teacher', 'waiting for the GPU', 'learning']
+    PHAETHON_STAGES = ['practice data', 'from the teacher', 'waiting for the GPU', 'learning', 'check']
+EUCLID_STAGES = ['from the teacher', 'waiting for the GPU', 'learning']
 EVERY = 2.0
 
 

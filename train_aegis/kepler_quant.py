@@ -32,7 +32,7 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from common import lines  # noqa: E402
+from common import buildoff, lines  # noqa: E402
 from common.status import KEPLER_STAGES, Status  # noqa: E402
 
 import torch  # noqa: E402
@@ -327,6 +327,11 @@ def main(argv=None):
     model = Quant(a.dim, a.layers, a.heads, a.window).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=0.01)
     start = 0
+    first = None if os.path.exists(path) else buildoff.start_file('kepler', 'quant.pt')     # (a line that builds off another)
+    if first:
+        z = torch.load(first, map_location=dev, weights_only=False)
+        model.load_state_dict(z['state'])                   # its weights, with a fresh schedule
+        buildoff.say('kepler', 'starts from the earlier line\'s quant')
     if a.resume and os.path.exists(path):
         z = torch.load(path, map_location=dev, weights_only=False)
         model.load_state_dict(z['state'])

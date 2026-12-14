@@ -66,6 +66,17 @@ PRESETS = {
     'phaethon-code-aether': {'engine': 'vllm', 'model': 'Qwen/Qwen3.8-27B-FP8', 'name': 'phaethon-code-brain', 'gpus': 1, 'slots': 4,
                              'ctx': 32768, 'args': QWEN + ['--enable-lora', '--max-lora-rank', '32'],
                              'lora': {'phaethon-code': USER + '/phaethon-code-aether'}, 'about': 'Phaethon-Code-Aether (27B + what it learned)'},
+    # Lambda (December 2026): Max mode is Kimi K3.1 Pro itself, on 8 B300s, only while it answers; the three everyday
+    # models are LoRAs on one 27B, so one worker serves them all (served names: phaethon-lambda, phaethon-code-lambda,
+    # euclid-lambda)
+    'kimi-k3.1-pro': {'engine': 'vllm', 'model': 'moonshotai/Kimi-K3.1-Pro', 'name': 'lambda-max', 'gpus': 8, 'slots': 8, 'ctx': 262144,
+                      'args': K3, 'env': {'VLLM_ENGINE_READY_TIMEOUT_S': '3600'}, 'about': 'Lambda Max: Kimi K3.1 Pro (2.8T)'},
+    'lambda-27b': {'engine': 'vllm', 'model': 'Qwen/Qwen3.8-27B', 'name': 'lambda-27b', 'gpus': 1, 'slots': 4, 'ctx': 32768,
+                   'args': ['--enable-auto-tool-choice', '--tool-call-parser', 'qwen3_coder', '--reasoning-parser', 'qwen3',
+                            '--enable-lora', '--max-lora-rank', '64', '--max-loras', '3'],
+                   'lora': {'phaethon-lambda': USER + '/phaethon-lambda', 'phaethon-code-lambda': USER + '/phaethon-code-lambda',
+                            'euclid-lambda': USER + '/euclid-lambda'},
+                   'about': 'Lambda\'s everyday models: Phaethon, Phaethon Code and Euclid (27B + what each learned)'},
 }
 PRESET_NAME = os.environ.get('LLM_PRESET', 'kimi-k3')
 if PRESET_NAME not in PRESETS:

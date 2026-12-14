@@ -59,6 +59,8 @@ def main(argv=None):
     status = S.Status('code', stages, fresh=first)
     C = lines.settings('code')
     status.update(about='%s · %s, learning from its own passed fixes' % (lines.name('code'), C['brain'].split('/')[-1]), force=True)
+    if C.get('teacher'):                            # Lambda: its teacher practised on its own pod; here it only learns
+        return taught(a, stages)
     where = repo('code')
     brain_env = {'MODEL': C['brain'], 'UTIL': '0.9'}       # the full-precision brain: what it learns on is what it practises with
 
@@ -101,6 +103,33 @@ def main(argv=None):
     open(marker(a.out, 'ready'), 'w').close()
     status.done('%s is ready: cd %s && python3 coder.py --check' % (lines.name('code'), where))
     print('== %s is ready: cd %s && python3 coder.py --check' % (lines.name('code'), where), flush=True)
+    return 0
+
+
+def taught(a, stages):
+    """Lambda: the teacher's fixes that passed (practised on the teacher's pod, train_lambda/teacher.py) are already
+    in OUT/practice.jsonl (train_lambda/fetch.py got them). Learn from them on its turn of the GPU, and that's all:
+    the brain is served from Hugging Face, so nothing stays running here."""
+    from common.gpulock import turn
+    from train_lambda import fetch
+    status = S.Status('code', stages)
+    status.stage('from the teacher')
+    data = os.path.join(a.out, 'practice.jsonl')
+    if not os.path.exists(data):
+        fetch.teacher_data('code')
+    if not os.path.exists(data):
+        status.failed('the teacher\'s practice isn\'t here (train_lambda/fetch.py): nothing to learn from')
+        return 1
+    status.update(note='%d of the teacher\'s fixes that passed' % sum(1 for _ in open(data)), force=True)
+    status.stage_done()
+    status.stage('waiting for the GPU')
+    with turn('27b', status):
+        status.stage_done()
+        if not os.path.exists(marker(a.out, 'learning')):
+            if step('learning', 'learn.py', a.out, status):
+                return 1
+            open(marker(a.out, 'learning'), 'w').close()
+    S.Status('code', stages).done('%s learned from its teacher\'s fixes that passed' % lines.name('code'))
     return 0
 
 
