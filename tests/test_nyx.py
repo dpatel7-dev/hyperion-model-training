@@ -228,7 +228,7 @@ class Sim(unittest.TestCase):
                 self.assertEqual(len(many['answers'][0]['actions']), 1)
                 self.assertIn('error', many['answers'][1])
                 self.assertIn('error', many['answers'][2])
-                self.assertIn('error', handler.handle({'input': {'do': 'batch', 'jobs': [{'do': 'list'}] * 51}}))
+                self.assertIn('error', handler.handle({'input': {'do': 'batch', 'line': 'nyx', 'jobs': [{'do': 'list'}] * 51}}))
                 # Phaethon's own tools, run here for Helios, with only the files sent along
                 t = handler.handle({'input': {'do': 'tools', 'line': 'nyx'}})
                 names = [x['function']['name'] for x in t['tools']]
