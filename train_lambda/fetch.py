@@ -4,6 +4,7 @@ The teacher pod uploads to the line's files repo on Hugging Face (dpateldev7/hyp
     teacher/phaethon-general.jsonl    Phaethon's everyday answers, in its character      -> out-lambda/phaethon/data/general.jsonl
     teacher/code-practice.jsonl       Phaethon Code's fixes that passed                  -> out-lambda/code/practice.jsonl
     teacher/euclid-practice.jsonl     Euclid's models that checked out                   -> out-lambda/euclid/practice.jsonl
+    teacher/computer-practice.jsonl   everyday jobs on its own computer, checked         -> out-lambda/computer/practice.jsonl
     teacher/report.json               how many of each, what it cost, how to ask Kimi
 
     python3 train_lambda/fetch.py           # on the students' pod: get them all into place
@@ -21,7 +22,31 @@ USER = os.environ.get('HF_USER', 'dpateldev7')
 LINE = 'lambda'
 FILES = {'phaethon': ('teacher/phaethon-general.jsonl', os.path.join('phaethon', 'data', 'general.jsonl')),
          'code': ('teacher/code-practice.jsonl', os.path.join('code', 'practice.jsonl')),
-         'euclid': ('teacher/euclid-practice.jsonl', os.path.join('euclid', 'practice.jsonl'))}
+         'euclid': ('teacher/euclid-practice.jsonl', os.path.join('euclid', 'practice.jsonl')),
+         'computer': ('teacher/computer-practice.jsonl', os.path.join('computer', 'practice.jsonl'))}
+
+
+def computer_rows(job, line=LINE):
+    """The teacher's computer runs this model learns from (lines.py: its 'computer' areas), fetched if they aren't
+    here yet. [] when the line has none."""
+    try:
+        areas = lines.settings(job, line).get('computer')
+    except KeyError:
+        return []
+    if not areas:
+        return []
+    p = local('computer', line)
+    if not os.path.exists(p):
+        teacher_data('computer', line)
+    if not os.path.exists(p):
+        return []
+    out = []
+    for ln in open(p, encoding='utf-8'):
+        if ln.strip():
+            row = json.loads(ln)
+            if row.get('area') in areas:
+                out.append(row)
+    return out
 
 
 def repo_id(line=LINE):

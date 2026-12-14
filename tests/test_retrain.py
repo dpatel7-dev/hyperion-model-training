@@ -176,7 +176,7 @@ class CheckBeforeSaving(unittest.TestCase):
         T = L['teacher']
         self.assertLessEqual(T['most'], L['most'])
         self.assertLess(T['price'] * T['hours'], T['most'])            # the teacher's plan fits inside its own stop
-        self.assertEqual(L['most'], 450)                                # what Dhruv approved
+        self.assertEqual(L['most'], 525)                                # what Dhruv approved (450, then 525 on Dec 14 for the computer)
 
 if __name__ == '__main__':
     unittest.main()

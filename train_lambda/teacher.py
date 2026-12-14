@@ -1,15 +1,17 @@
-"""Lambda's teacher stage, on the teacher pod (8 B300s, $74.32 an hour): Kimi K3.1 Pro comes up, then teaches three
-models at once, and only what checks out is kept:
+"""Lambda's teacher stage, on the teacher pod (8 B300s, $74.32 an hour): Kimi K3.1 Pro comes up, then teaches four
+things at once, and only what checks out is kept:
 
     Phaethon        everyday answers in Phaethon-Lambda's character (train_lambda/practice_phaethon.py)
     Phaethon Code   MBPP's 974 tasks, worked in Phaethon Code's own tools; fixes whose tests pass (train_code/practice.py)
     Euclid          600 printable things, made in Euclid's OpenSCAD workspace; models that measure right
                     (train_lambda/practice_euclid.py)
+    The computer    800 everyday jobs on a computer like the models' own (files, a terminal, websites); runs whose
+                    check passes (train_lambda/practice_computer.py)
 
-Then it saves all three to Hugging Face (dpateldev7/hyperion-lambda, teacher/), stops Kimi, and stops the pod.
+Then it saves them all to Hugging Face (dpateldev7/hyperion-lambda, teacher/), stops Kimi, and stops the pod.
 
 The money stop: it counts the pod's time from when this starts (plus --spent, what the pod cost before), and stops
-teaching early enough to save and stop by the teacher's limit (lines.py: lambda teacher most, $260). Nothing
+teaching early enough to save and stop by the teacher's limit (lines.py: lambda teacher most, $335). Nothing
 taught is lost: each answer, fix and model is written down as soon as it's kept.
 
     HYPERION_LINE=lambda nohup python3 train_lambda/teacher.py --spent 4 > logs/lambda-teacher.log 2>&1 &
@@ -92,6 +94,14 @@ def ready_checks():
                        cwd=HERE, env=env, capture_output=True, text=True)
     if r.returncode != 0 or not r.stdout.strip().isdigit() or int(r.stdout.strip()) < 25:
         problems.append('Phaethon\'s questions: %s' % (r.stdout + r.stderr)[-300:])
+    r = subprocess.run([sys.executable, '-c', 'import json; from computer.tasks import selftest; print(json.dumps(selftest()))'],
+                       cwd=HERE, env=env, capture_output=True, text=True)
+    try:
+        mode, bad = json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        mode, bad = None, [(r.stdout + r.stderr)[-300:]]
+    if bad:
+        problems.append('the computer (%s box): %s' % (mode, '; '.join(bad)[:300]))
     return problems
 
 
@@ -151,7 +161,7 @@ def main(argv=None):
         if not a.keep_pod:
             say(note='%s. Then: %s' % (st['note'], stop_pod()))     # (keep why it stopped)
         return 1
-    say('kimi', 'all three are ready to be taught; waiting for Kimi K3.1 Pro to come up')
+    say('kimi', 'all four are ready to be taught; waiting for Kimi K3.1 Pro to come up')
     left = max(600, int(until - time.time()))
     if not kimi.start(wait=min(left, 5400)):
         say('failed', 'Kimi K3.1 Pro didn\'t come up: nothing was taught (see logs/kimi.log)')
@@ -160,7 +170,7 @@ def main(argv=None):
             say(note='%s. Then: %s' % (st['note'], stop_pod()))     # (keep why it stopped)
         return 1
     st['how'] = kimi.probe()
-    say('teaching', 'Kimi is up: teaching Phaethon, Phaethon Code and Euclid at once, until %s' % time.strftime('%H:%M', time.localtime(until)))
+    say('teaching', 'Kimi is up: teaching Phaethon, Phaethon Code, Euclid and the computer jobs at once, until %s' % time.strftime('%H:%M', time.localtime(until)))
     env = dict(os.environ, HYPERION_LINE='lambda', PHAETHON_BRAIN_URL=kimi.URL)
     logs = os.path.join(HERE, 'logs')
     os.makedirs(logs, exist_ok=True)
@@ -168,6 +178,7 @@ def main(argv=None):
         'phaethon': [sys.executable, '-u', 'train_lambda/practice_phaethon.py', '--until', str(until)],
         'code': [sys.executable, '-u', 'train_code/practice.py', '--brain', kimi.URL, '--threads', '32', '--until', str(until)],
         'euclid': [sys.executable, '-u', 'train_lambda/practice_euclid.py', '--until', str(until)],
+        'computer': [sys.executable, '-u', 'train_lambda/practice_computer.py', '--until', str(until)],
     }
     procs = {}
     for job, cmd in jobs.items():

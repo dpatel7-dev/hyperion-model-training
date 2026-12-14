@@ -1,12 +1,13 @@
 # Lambda: how it trains
 
-Lambda is the redesign: every model general in its field and strong in it, each in its own workspace, and a sixth
-model, **Euclid**, that makes 3D models in OpenSCAD. Approved by Dhruv on December 13, 2026: "Kimi teaches, about
-$400", with a **hard stop at $450** for the whole run.
+Lambda is the redesign: every model general in its field and strong in it, each in its own workspace and on its own
+computer, and a sixth model, **Euclid**, that makes 3D models in OpenSCAD. Approved by Dhruv on December 13, 2026:
+"Kimi teaches, about $400", with a hard stop at $450. On December 14 he chose to wait a day so Lambda also learns
+to use its own computer (`computer/`): about $75 more of the teacher, and a **hard stop at $525** for the whole run.
 
 | Stage | Pod | Price | Time | About |
 | --- | --- | --- | --- | --- |
-| 1. Teacher | 8× B300 (Secure), image `vllm/vllm-openai:kimi-k3` | $74.32/hr | ~3 h | ~$225 (its own stop: $260) |
+| 1. Teacher | 8× B300 (Secure), image `vllm/vllm-openai:kimi-k3` | $74.32/hr | ~4 h | ~$300 (its own stop: $335) |
 | 2. Students | 1× B300 (Secure), image `runpod/pytorch` | $9.29/hr | ~8-10 h | ~$75-95 |
 
 Max mode (Kimi K3.1 Pro itself, on its own serverless endpoint, only while answering) is made after training, with
@@ -15,7 +16,7 @@ its own price stated first.
 ## 1. The teacher (`teacher.py`)
 
 Kimi K3.1 Pro (2.8T weights, 104B active, about 1.6 TB) is served by vLLM across the 8 GPUs (`kimi.py`). Then it
-teaches three models at once, and **only what checks out is kept**:
+teaches four things at once, and **only what checks out is kept**:
 
 - **Phaethon**: about 9,000 everyday questions (Dolly-15k and UltraChat), answered in Phaethon-Lambda's written
   character (`character.py`); about a third thinking first, with the thinking kept (`practice_phaethon.py`).
@@ -24,9 +25,16 @@ teaches three models at once, and **only what checks out is kept**:
 - **Euclid**: 600 printable things (`euclid_tasks.py`), made in Euclid's OpenSCAD workspace; only models that pass
   their measured check (`practice_euclid.py`). Every task's check is proven possible by a reference model (the tests
   render them).
+- **The computer**: 800 everyday jobs on a computer like the models' own (`computer/tasks.py`, 16 kinds): sort
+  photos into folders, total a month's spending, merge to-do lists, write and run a backup script, make a git
+  commit, find the cheapest item on a shop's site, book the earliest free clinic slot, sign up for newsletters,
+  copy a library's catalogue into a CSV, and say plainly when something can't be done (the clinic is shut at
+  weekends). Each has an exact check (what was booked, what the files say); only runs that pass, call `done` and
+  then tell the person what they did are kept (`practice_computer.py`). Phaethon learns from all of them,
+  Phaethon Code from the terminal ones.
 
 It saves everything to `dpateldev7/hyperion-lambda` under `teacher/` (`fetch.py`), stops Kimi and stops the pod.
-Its money stop counts from when it starts (plus `--spent`), and it stops teaching early enough to save by $260.
+Its money stop counts from when it starts (plus `--spent`), and it stops teaching early enough to save by $335.
 
 ### Starting it
 
@@ -47,8 +55,8 @@ Its money stop counts from when it starts (plus `--spent`), and it stops teachin
 3. Watch: `cat out-lambda/status/teacher.json` (state, counts, spent) and `tail logs/lambda-teacher*.log logs/kimi.log`.
 
 It starts Kimi first, in the background, and gets everything else ready while the 1.6 TB downloads (OpenSCAD,
-the Python parts, then three checks: Euclid makes and measures a 20 mm cube, the code tasks load, and the everyday
-questions load). If any check fails, it stops Kimi and the pod right away, before the expensive part, and the reason
+the Python parts, then four checks: Euclid makes and measures a 20 mm cube, the code tasks load, the everyday
+questions load, and the computer's 16 kinds of job are each done by their worked answer in the box this pod uses). If any check fails, it stops Kimi and the pod right away, before the expensive part, and the reason
 stays in `teacher.json`. If Kimi doesn't come up, nothing is taught: it says so, stops Kimi and stops the pod.
 
 ## 2. The students (`students.py`)
@@ -75,7 +83,7 @@ What happens:
 - The saver sends each to Hugging Face as it finishes:
   - `hyperion-lambda` gets Kepler, Hermes and Orion.
   - `phaethon-lambda`, `phaethon-code-lambda` and `euclid-lambda` get the LoRAs.
-- The guard stops the pod when nothing is left. It also stops everything at $450 in all, the teacher stage counted in.
+- The guard stops the pod when nothing is left. It also stops everything at $525 in all, the teacher stage counted in.
 
 ## Serving
 

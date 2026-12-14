@@ -102,7 +102,9 @@ class TeacherRun(unittest.TestCase):
 
         class Proc:
             def __init__(self, cmd, **k):
-                job = 'phaethon' if 'practice_phaethon' in ' '.join(cmd) else 'euclid' if 'practice_euclid' in ' '.join(cmd) else 'code'
+                said = ' '.join(cmd)
+                job = ('phaethon' if 'practice_phaethon' in said else 'euclid' if 'practice_euclid' in said
+                       else 'computer' if 'practice_computer' in said else 'code')
                 p = fetch.local(job)
                 os.makedirs(os.path.dirname(p), exist_ok=True)
                 with open(p, 'a') as f:
@@ -120,8 +122,8 @@ class TeacherRun(unittest.TestCase):
                 mock.patch.object(teacher, 'stop_pod', lambda: stopped.append(1) or 'stopped the pod'), mock.patch.object(teacher.time, 'sleep'):
             self.assertEqual(teacher.main(['--spent', '2']), 0)
             st = json.load(open(os.path.join(top, 'out-lambda', 'status', 'teacher.json')))
-        self.assertEqual(sorted(procs), ['code', 'euclid', 'phaethon'])
-        self.assertEqual(sent[0]['counts'], {'phaethon': 2, 'code': 2, 'euclid': 2})
+        self.assertEqual(sorted(procs), ['code', 'computer', 'euclid', 'phaethon'])
+        self.assertEqual(sent[0]['counts'], {'phaethon': 2, 'code': 2, 'euclid': 2, 'computer': 2})
         self.assertEqual(stopped, [1])
         self.assertEqual(st['state'], 'done')
         self.assertGreaterEqual(st['spent'], 2)
@@ -222,9 +224,10 @@ class Fetching(unittest.TestCase):
             open(p, 'w').write('{}\n')
             return p
         got = self.fetch.teacher_data(download=download)
-        self.assertEqual(got, ['phaethon', 'code'])
+        self.assertEqual(got, ['phaethon', 'code', 'computer'])
         self.assertTrue(os.path.exists(os.path.join(self.fetch.HERE, 'out-lambda', 'phaethon', 'data', 'general.jsonl')))
         self.assertTrue(os.path.exists(os.path.join(self.fetch.HERE, 'out-lambda', 'code', 'practice.jsonl')))
+        self.assertTrue(os.path.exists(os.path.join(self.fetch.HERE, 'out-lambda', 'computer', 'practice.jsonl')))
 
 
 class PhaethonLambda(unittest.TestCase):

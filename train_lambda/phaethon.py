@@ -84,6 +84,13 @@ def build(out):
                     f.write(json.dumps(row, ensure_ascii=False) + '\n')
                     n += 1
             counts[name.split('.')[0]] = n
+        n = 0
+        for row in fetch.computer_rows('phaethon'):          # (its own computer: the teacher's checked jobs)
+            row = convert(row)
+            if row:
+                f.write(json.dumps(row, ensure_ascii=False) + '\n')
+                n += 1
+        counts['computer'] = n
     return counts
 
 
