@@ -211,5 +211,78 @@ class Practice(unittest.TestCase):
         self.assertIn(CHARACTER[:40], got['messages'][0]['content'])
         self.assertIn('You have your own computer.', got['messages'][0]['content'])
 
+
+@unittest.skipUnless(has_code(), 'needs Phaethon Code next to this folder')
+class Hosted(unittest.TestCase):
+    """Helios's computers: one step per request, saved in between, on whichever worker gets the next one."""
+    def setUp(self):
+        self.top = tempfile.mkdtemp()
+        self.env = mock.patch.dict(os.environ, {'HYPERION_COMPUTERS': self.top})
+        self.env.start()
+        from computer import host
+        self.host = host
+        self.cid = 'chat-0123456789abcdef'
+
+    def tearDown(self):
+        self.env.stop()
+        shutil.rmtree(self.top, ignore_errors=True)
+
+    def step(self, name, args, cid=None):
+        return self.host.handle({'computer': cid or self.cid, 'name': name, 'args': args}, box='plain', allow_plain=True)
+
+    def test_it_carries_on_from_one_request_to_the_next(self):
+        self.step('run', {'command': 'mkdir notes && echo milk > notes/list.txt'})
+        out = self.step('read_file', {'path': 'notes/list.txt'})
+        self.assertIn('milk', out['text'])
+        self.assertEqual(out['step']['n'], 2)
+        self.assertEqual([f['path'] for f in out['files']], ['notes/', 'notes/list.txt'])
+        rec = self.host.handle({'computer': self.cid, 'look': True})['record']
+        self.assertEqual([s['tool'] for s in rec['steps']], ['run', 'read_file'])
+        self.assertTrue(rec['online'])
+        self.assertIn('outside', self.step('read_file', {'path': '../state.json'})['text'])
+        self.assertIn('outside', self.step('read_file', {'path': '../../' + self.cid + '/record.json'})['text'])
+        self.assertEqual(self.host.handle({'computer': 'chat-0000000000000000', 'look': True})['record'], None)   # (another one: empty)
+
+    def test_its_browser_carries_on_too(self):
+        from computer import Computer
+        d = tempfile.mkdtemp()
+        c = Computer(d, box='plain', allow_plain=True, use_family=False, sites={'home.test': Site()})
+        c.use('open_page', {'url': 'home.test'})
+        c.use('click', {'link': 1})
+        c.save()
+        again = Computer(d, box='plain', allow_plain=True, use_family=False, sites={'home.test': Site()})
+        self.assertTrue(again.carry_on())
+        self.assertIn('Page: Home', again.use('back', {}))
+        self.assertEqual(len(again.steps), 3)
+
+    def test_it_says_no_to_what_it_shouldnt_do(self):
+        with self.assertRaises(ValueError):
+            self.step('run', {'command': 'ls'}, cid='../etc')
+        with self.assertRaises(ValueError):
+            self.step('kepler_sum', {})
+        self.assertIn('private network', self.step('open_page', {'url': 'http://127.0.0.1:8080'})['text'])
+        with mock.patch.object(self.host, 'MOST_HOME_MB', 0):
+            self.step('run', {'command': 'echo x > a.txt'})
+            self.assertIn('over 0 MB', self.step('write_file', {'path': 'b.txt', 'content': 'y'})['text'])
+            self.assertIn('exit code 0', self.step('run', {'command': 'rm a.txt'})['text'])   # (cleaning up still works)
+        self.assertEqual(self.host.handle({'computer': self.cid, 'forget': True}), {'forgot': True})
+        self.assertFalse(os.path.exists(os.path.join(self.top, self.cid)))
+
+    def test_a_computer_nobody_has_used_for_a_month_goes(self):
+        self.step('run', {'command': 'true'})
+        self.step('run', {'command': 'true'}, cid='chat-ffffffffffffffff')
+        old = time_ago = __import__('time').time() - 31 * 86400
+        os.utime(os.path.join(self.top, self.cid, 'state.json'), (old, time_ago))
+        self.assertEqual(self.host.sweep(self.top), 1)
+        self.assertEqual(sorted(os.listdir(self.top)), ['chat-ffffffffffffffff'])
+
+    def test_the_api_lists_the_computers_tools_when_it_keeps_computers(self):
+        from serve import handler
+        kit = handler._computer_kit()
+        self.assertIn('open_page', [s['function']['name'] for s in kit['tools']])
+        self.assertIn('own computer', kit['system'])
+        with mock.patch.dict(os.environ, {'HYPERION_COMPUTERS': ''}), mock.patch('os.path.isdir', lambda p: False if p == '/runpod-volume' else os.path.exists(p)):
+            self.assertIsNone(handler._computer_kit())
+
 if __name__ == '__main__':
     unittest.main()

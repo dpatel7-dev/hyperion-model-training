@@ -224,6 +224,9 @@ def _do(do, a, line):
     from simulator.situations import SITUATIONS
     if line not in SERVES:                                    # (before anything: Aegis isn't here unless this is its endpoint)
         raise ValueError('There\'s no line called "%s" (the lines: %s).' % (line, ', '.join(SERVES)))
+    if do == 'computer':                                      # (a model's own computer: computer/host.py)
+        from computer import host
+        return host.handle(a)
     if do in ('tools', 'tool'):
         return _phaethon_tool(do, a, line)
     if do == 'candidates':
@@ -364,10 +367,12 @@ def _phaethon_tool(do, a, line):
     with tempfile.TemporaryDirectory() as t:
         tools = Tools(t, models_)
         if do == 'tools':
+            out = {'system': SYSTEM, 'tools': tools.specs(), 'line': line}
             if line == 'aegis':                               # (Aegis's Phaethon: connectors, and asking before changing things)
                 from train_aegis.phaethon_data import SYSTEM as AEGIS_SYSTEM
-                return {'system': AEGIS_SYSTEM, 'tools': tools.specs(), 'line': line}
-            return {'system': SYSTEM, 'tools': tools.specs(), 'line': line}
+                out['system'] = AEGIS_SYSTEM
+            out['computer'] = _computer_kit()
+            return out
         sent = a.get('files') or {}
         if not isinstance(sent, dict) or len(sent) > MOST['files']:
             raise ValueError('files: at most %d, as {"name.csv": "its text"}.' % MOST['files'])
@@ -388,6 +393,17 @@ def _phaethon_tool(do, a, line):
             raise ValueError('args: the tool call\'s arguments, as an object.')
         said = tools.run(name, args)
         return {'name': name, 'text': str(said).replace(t + os.sep, '').replace(t, '.'), 'line': line}
+
+
+def _computer_kit():
+    """The tools for a model's own computer, if this server keeps computers (computer/host.py), else None."""
+    try:
+        from computer import host
+        if not host.root():
+            return None
+        return {'system': host.SYSTEM, 'tools': host.specs()}
+    except (ImportError, SystemExit, OSError):
+        return None
 
 
 def _orion_plan():
