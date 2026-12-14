@@ -29,6 +29,14 @@ class Page:
     def __init__(self, url, title, text, links, forms, status=200):
         self.url, self.title, self.text, self.links, self.forms, self.status = url, title, text, links, forms, status
 
+    def dump(self):
+        return {'url': self.url, 'title': self.title, 'text': self.text, 'links': [list(x) for x in self.links],
+                'forms': self.forms, 'status': self.status}
+
+    @classmethod
+    def load(cls, d):
+        return cls(d['url'], d['title'], d['text'], [tuple(x) for x in d['links']], d['forms'], d.get('status', 200))
+
 
 class _Parse(html.parser.HTMLParser):
     def __init__(self, base):
@@ -338,6 +346,14 @@ class Browser:
                 out.append('  form %d (%s to %s): %s' % (i, f['method'].upper(), urllib.parse.urlsplit(f['action']).path or '/',
                                                        '; '.join(parts)))
         return '\n'.join(out)
+
+    def dump(self, keep=10):
+        """The open page and the last few before it, to carry on later (a computer kept between requests)."""
+        return {'page': self.page.dump() if self.page else None, 'history': [p.dump() for p in self.history[-keep:]]}
+
+    def restore(self, d):
+        self.page = Page.load(d['page']) if d.get('page') else None
+        self.history = [Page.load(x) for x in d.get('history') or []]
 
     def state(self):
         """What Helios shows of the browser now."""

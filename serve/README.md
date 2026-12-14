@@ -72,9 +72,18 @@ What you can ask it (`"do"`):
 | `ask` | Kepler, the calculator | `{"question": "...", "table": "csv..."}` |
 | `batch` | up to 50 of these at once | `{"jobs": [{"do": "decide", ...}, {"do": "plan", ...}]}` |
 | `tools`, `tool` | Phaethon's own tools, run with your files (Helios uses these for Phaethon-Nyx) | `{"name": "plan_jobs", "args": {...}, "files": {"jobs.csv": "..."}}` |
+| `computer` | one step on a model's own computer (below) | `{"computer": "chat-1a2b...", "model": "phaethon", "name": "run", "args": {"command": "ls"}}` |
 
 Every request can say `"line": "primal"`, `"line": "nyx"` (the default, the newest trained line), and, once
 they're trained, `"line": "aether"` or `"line": "aether-lts"` (always Aether 1.0's files, tagged `aether-1.0`).
+
+**Each model's own computer** (`computer/host.py`): a private Linux home folder, a terminal, its files and a web
+browser, one step per request, saved in between. It needs somewhere every worker can reach, so it only works with a
+network volume attached (computers live in `/runpod-volume/computers`), and Phaethon Code next to the other repos
+(its box runs the commands: add `Phaetheon-Code` to the repos the worker clones). Each command gets at most a
+minute, each home folder at most 200 MB, and a computer nobody has used for 30 days is deleted. `{"look": true}`
+returns a computer's whole record (what Helios draws), `{"forget": true}` deletes it. When it's set up, `tools`
+also returns the computer's tools (`"computer": {"system": ..., "tools": [...]}`), and Helios offers them.
 
 **Optional, quicker starts:** a **Network Volume** (Storage → New Network Volume, 10 GB, in the same region),
 attached to the endpoint. peachytime keeps your models there (`/runpod-volume/hyperion`), so a new worker

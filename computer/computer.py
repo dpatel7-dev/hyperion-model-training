@@ -148,9 +148,25 @@ class Computer:
                 'page': self.browser.state(), 'done': self.finished}
 
     def save(self):
-        path = os.path.join(self.folder, 'record.json')
-        tmp = path + '.tmp'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(self.record(), f, ensure_ascii=False, indent=1)
-        os.replace(tmp, path)
-        return path
+        """record.json (what Helios shows) and state.json (what it needs to carry on later), next to the home folder."""
+        for name, what in (('state.json', {'steps': self.steps, 'done': self.finished, 'started': self.started,
+                                           'browser': self.browser.dump()}), ('record.json', self.record())):
+            path = os.path.join(self.folder, name)
+            tmp = path + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(what, f, ensure_ascii=False)
+            os.chmod(tmp, 0o600)                             # (the box's own user can't read or change them)
+            os.replace(tmp, path)
+        return os.path.join(self.folder, 'record.json')
+
+    def carry_on(self):
+        """Pick up where this computer left off (its steps and its browser), if it was saved before. True if it was."""
+        try:
+            with open(os.path.join(self.folder, 'state.json'), encoding='utf-8') as f:
+                st = json.load(f)
+        except (OSError, ValueError):
+            return False
+        self.steps, self.finished = st.get('steps') or [], st.get('done')
+        self.started = st.get('started') or self.started
+        self.browser.restore(st.get('browser') or {})
+        return True
