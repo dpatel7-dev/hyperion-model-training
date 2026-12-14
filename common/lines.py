@@ -17,8 +17,9 @@
                 8 B300s that only run while they answer (serve/llm). It keeps improving itself: every new version
                 waits for the owner's approval (train_aegis/improve.py).
     Lambda      the redesign (December 2026): every model general in its field, and strong in it, each in its own
-                workspace, and a sixth model, Euclid, that makes 3D models in OpenSCAD. Kimi K3.1 Pro (2.8T, near
-                Opus) teaches first, on 8 B300s for about 3 hours; then the six learn on one B300. Max mode is Kimi
+                workspace and on its own computer, and a sixth model, Euclid, that makes 3D models in OpenSCAD. Kimi
+                K3.1 Pro (2.8T, near Opus) teaches first, on 8 B300s for about 4 hours; then the six learn on one
+                B300. Max mode is Kimi
                 K3.1 Pro itself, on its own endpoint, only while it answers. train_lambda/README.md.
     Ano         after Lambda, named for the new year: what Lambda learned, for everyone (planned).
 
@@ -189,10 +190,13 @@ LINES['aether-lts'].pop('builds_off')
 
 # Lambda (December 2026): the redesign. Every model general in its field, and strong in it, and in its own workspace,
 # where it writes down every step it takes (Helios shows them). Two stages, two pods (train_lambda/README.md):
-#   1. the teacher (train_lambda/teacher.py): Kimi K3.1 Pro (2.8T, 104B active, near Opus) on 8 B300s for about 3
+#   1. the teacher (train_lambda/teacher.py): Kimi K3.1 Pro (2.8T, 104B active, near Opus) on 8 B300s for about 4
 #      hours. It answers Phaethon's questions with Phaethon's written character, works Phaethon Code's practice
-#      tasks and Euclid's 3D tasks in their own tools, and only what checks out is kept (tests pass; the model
-#      measures right). Then the pod stops: it costs $74.32 an hour.
+#      tasks and Euclid's 3D tasks in their own tools, and everyday jobs on a computer like the models' own
+#      (computer/: files, a terminal, websites), and only what checks out is kept (tests pass; the model measures
+#      right; the job's check passes). Then the pod stops: it costs $74.32 an hour.
+#      (December 14: Dhruv chose to wait a day so Lambda learns to use its own computer, about $75 more of the
+#      teacher, and the whole run's stop went from $450 to $525.)
 #   2. the students (train_lambda/students.py, the studio on one B300): Kepler, Hermes and Orion start from the
 #      biggest models trained so far (the same sizes) and learn on; Phaethon, Phaethon Code and Euclid are LoRAs on
 #      Qwen3.8-27B, learned from the teacher, all three served from one base. Phaethon has to pass the check against
@@ -204,10 +208,10 @@ LINES['lambda'] = {
     'name': 'Lambda', 'out': 'out-lambda', 'when': 'December 2026', 'status': 'training', 'icon': 'lambda',
     'builds_off': 'aegis', 'enterprise': True,
     'families': FAMILY + ['euclid'],
-    'gpu': 'Kimi K3.1 Pro teaches on 8 B300s (about 3 hours), then one B300 (288 GB)',
-    'price': 9.29, 'hours': '3 + 8-10', 'aim': [300, 420], 'most': 450,
+    'gpu': 'Kimi K3.1 Pro teaches on 8 B300s (about 4 hours), then one B300 (288 GB)',
+    'price': 9.29, 'hours': '4 + 8-10', 'aim': [375, 495], 'most': 525,
     'teacher': {'model': 'moonshotai/Kimi-K3.1-Pro', 'name': 'kimi', 'gpus': 8, 'gpu': 'NVIDIA B300 SXM6 AC', 'cloud': 'SECURE',
-                'price': 74.32, 'hours': 3.0, 'most': 260, 'image': 'vllm/vllm-openai:kimi-k3', 'disk': 2000, 'ctx': 65536,
+                'price': 74.32, 'hours': 4.0, 'most': 335, 'image': 'vllm/vllm-openai:kimi-k3', 'disk': 2000, 'ctx': 65536,
                 'args': K31_ARGS, 'threads': 96},
     'max': {'model': 'moonshotai/Kimi-K3.1-Pro', 'preset': 'kimi-k3.1-pro', 'gpus': 8, 'gpu': 'B300'},
     'hf': {'files': 'hyperion-lambda', 'phaethon': 'phaethon-lambda', 'code': 'phaethon-code-lambda', 'euclid': 'euclid-lambda'},
@@ -220,6 +224,9 @@ LINES['lambda'] = {
     # each model works in its own workspace, and Helios shows every step it took there (its own view for each kind)
     'workspaces': {'kepler': 'notebook', 'hermes': 'app', 'orion': 'board', 'phaethon': 'whiteboard', 'code': 'editor',
                    'euclid': 'openscad'},
+    # and each has its own computer (computer/): a private Linux home folder, a terminal, files and a browser. The
+    # teacher does everyday jobs on one; Phaethon learns from all of them, Phaethon Code from the terminal ones.
+    'computer': {'tasks': 800, 'attempts': 2, 'steps': 30},
     'kepler': {'config': 'aegis', 'steps': 30000, 'batch': 256, 'lr': 1e-4, 'warmup': 1000, 'every': 3000, 'fast': True,
                'trader': {'hidden': 256, 'generations': 1200, 'pool': 1600, 'markets': 96, 'pairs': 64},
                'quant': {'assets': 48, 'window': 128, 'dim': 384, 'layers': 8, 'heads': 8, 'steps': 12000, 'batch': 128,
@@ -234,9 +241,9 @@ LINES['lambda'] = {
                  'data': {'money': 3000, 'tables': 3000, 'company': 4000, 'deliveries': 1000, 'home': 800, 'nights': 1200,
                           'missing': 800, 'think': 0.35, 'crews': 1500, 'charging': 600, 'buildings': 600, 'portfolios': 500},
                  'distill': 9000, 'rank': 64, 'alpha': 128, 'lr': 1e-4, 'epochs': 1, 'most': 8192, 'accum': 16,
-                 'questions': 1200, 'held': 300, 'hf_copy': False},
+                 'questions': 1200, 'held': 300, 'hf_copy': False, 'computer': ['web', 'files', 'terminal']},
     'code': {'brain': 'Qwen/Qwen3.8-27B', 'learn': True, 'teacher': 'kimi', 'tasks': 'mbpp', 'attempts': 2, 'rank': 32, 'alpha': 64,
-             'lr': 1e-4, 'epochs': 2, 'most': 16384, 'accum': 16},
+             'lr': 1e-4, 'epochs': 2, 'most': 16384, 'accum': 16, 'computer': ['terminal']},
     'euclid': {'brain': 'Qwen/Qwen3.8-27B', 'teacher': 'kimi', 'tasks': 600, 'attempts': 2, 'steps': 24, 'rank': 32, 'alpha': 64,
                'lr': 1e-4, 'epochs': 2, 'most': 16384, 'accum': 16},
 }

@@ -14,6 +14,7 @@ A step that finished is remembered (out-nyx/code/.done-STEP); stopping in the mi
 that passed.
 """
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -32,9 +33,9 @@ def marker(out, stage):
     return os.path.join(out, '.done-' + stage.replace(' ', '-'))
 
 
-def step(stage, script, out, status):
+def step(stage, script, out, status, extra=()):
     """Run one of train_code's scripts, its output shown as it goes. Returns its exit code."""
-    cmd = [sys.executable, '-u', os.path.join(HERE, 'train_code', script), '--out', out]
+    cmd = [sys.executable, '-u', os.path.join(HERE, 'train_code', script), '--out', out] + list(extra)
     print('== %s: %s' % (stage, ' '.join(cmd[2:])), flush=True)
     code = subprocess.call(cmd, cwd=HERE)
     if code != 0:
@@ -120,13 +121,24 @@ def taught(a, stages):
     if not os.path.exists(data):
         status.failed('the teacher\'s practice isn\'t here (train_lambda/fetch.py): nothing to learn from')
         return 1
-    status.update(note='%d of the teacher\'s fixes that passed' % sum(1 for _ in open(data)), force=True)
+    extra, learn_from = fetch.computer_rows('code'), []      # (and the terminal jobs on its own computer)
+    if extra:
+        both = os.path.join(a.out, 'practice-and-computer.jsonl')
+        with open(both, 'w', encoding='utf-8') as f:
+            for ln in open(data, encoding='utf-8'):
+                if ln.strip():
+                    f.write(ln.rstrip('\n') + '\n')
+            for row in extra:
+                f.write(json.dumps(row, ensure_ascii=False) + '\n')
+        learn_from = ['--data', both]
+    status.update(note='%d of the teacher\'s fixes that passed, and %d jobs on its own computer' % (
+        sum(1 for _ in open(data)), len(extra)), force=True)
     status.stage_done()
     status.stage('waiting for the GPU')
     with turn('27b', status):
         status.stage_done()
         if not os.path.exists(marker(a.out, 'learning')):
-            if step('learning', 'learn.py', a.out, status):
+            if step('learning', 'learn.py', a.out, status, learn_from):
                 return 1
             open(marker(a.out, 'learning'), 'w').close()
     S.Status('code', stages).done('%s learned from its teacher\'s fixes that passed' % lines.name('code'))

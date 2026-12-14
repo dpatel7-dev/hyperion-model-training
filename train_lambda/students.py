@@ -4,7 +4,7 @@
     2. the studio starts all six: Kepler, Hermes and Orion learn on from the biggest models so far; Phaethon, Phaethon
        Code and Euclid take turns on the GPU for their LoRAs on the 27B (Phaethon's check last)
     3. the saver sends each to Hugging Face as it finishes; the spending guard stops the pod when nothing is left,
-       or at the line's money stop ($450 for the whole run, the teacher stage counted in)
+       or at the line's money stop ($525 for the whole run, the teacher stage counted in)
 
     HYPERION_LINE=lambda python3 train_lambda/students.py --spent 210      # --spent: what the teacher stage cost
 """
