@@ -76,14 +76,20 @@ def number(s):
 
 
 class Task:
-    def __init__(self, id, kind, task, files=None, sites=None, check=None, solve=None, area='files'):
+    def __init__(self, id, kind, task, files=None, sites=None, check=None, solve=None, area='files', mode='computer',
+                 search=None, sub=None):
         self.id, self.kind, self.task, self.area = id, kind, task, area
         self.files = files or {}             # path in the home folder -> text or bytes
         self.sites = sites or (lambda: {})   # a fresh set of sites (they remember what was booked)
         self._check, self._solve = check, solve
+        self.mode = mode                     # 'computer' (all its tools) or 'web' (searching and reading only)
+        self.search = search                 # makes its search engine (web.Practice over its sites), or None
+        self.sub = sub                       # the sub-model it's practice for (common/submodels.py), or None
 
     def start(self, folder, **kw):
         from computer.computer import Computer
+        if self.search and 'search' not in kw:
+            kw['search'] = self.search()
         c = Computer(folder, sites=self.sites(), **kw)
         for path, body in self.files.items():
             p = os.path.join(c.home, path)
@@ -701,15 +707,17 @@ def make(count, seed=0):
     return out
 
 
-def selftest(count=16, seed=7, box='auto'):
-    """Every kind's worked answer, on fresh computers in the box this machine uses: (the box, problems). The teacher
-    pod runs this while Kimi downloads."""
+def selftest(count=16, seed=7, box='auto', research=6, code=6):
+    """Every kind's worked answer, on fresh computers in the box this machine uses: (the box, problems). The everyday
+    jobs, then web research (computer/research.py) and Phaethon Code's sub-models' jobs (computer/codesubs.py). The
+    teacher pod runs this while Kimi downloads."""
     import tempfile
+    from computer import codesubs, research as R
     root = tempfile.mkdtemp(prefix='computer-selftest-')
     os.chmod(root, 0o755)
     problems, mode = [], None
     try:
-        for t in make(count, seed):
+        for t in make(count, seed) + R.make(research, seed) + codesubs.make(code, seed):
             c = t.start(os.path.join(root, t.id), box=box, use_family=False, allow_plain=(box == 'plain'))
             mode = c.sandbox.mode
             if t.check(c)[0]:

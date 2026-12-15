@@ -5,6 +5,7 @@ The teacher pod uploads to the line's files repo on Hugging Face (dpateldev7/hyp
     teacher/code-practice.jsonl       Phaethon Code's fixes that passed                  -> out-lambda/code/practice.jsonl
     teacher/euclid-practice.jsonl     Euclid's models that checked out                   -> out-lambda/euclid/practice.jsonl
     teacher/computer-practice.jsonl   everyday jobs on its own computer, checked         -> out-lambda/computer/practice.jsonl
+    teacher/phaethon-chat.jsonl       Phaethon Writer's and Tutor's replies that passed  -> out-lambda/phaethon/data/chat.jsonl
     teacher/report.json               how many of each, what it cost, how to ask Kimi
 
     python3 train_lambda/fetch.py           # on the students' pod: get them all into place
@@ -23,7 +24,14 @@ LINE = 'lambda'
 FILES = {'phaethon': ('teacher/phaethon-general.jsonl', os.path.join('phaethon', 'data', 'general.jsonl')),
          'code': ('teacher/code-practice.jsonl', os.path.join('code', 'practice.jsonl')),
          'euclid': ('teacher/euclid-practice.jsonl', os.path.join('euclid', 'practice.jsonl')),
-         'computer': ('teacher/computer-practice.jsonl', os.path.join('computer', 'practice.jsonl'))}
+         'computer': ('teacher/computer-practice.jsonl', os.path.join('computer', 'practice.jsonl')),
+         'chat': ('teacher/phaethon-chat.jsonl', os.path.join('phaethon', 'data', 'chat.jsonl'))}
+WHAT = {'computer': 'the computer jobs', 'chat': 'Phaethon Writer and Tutor'}
+
+
+def called(job, line=LINE):
+    """How to say what a file is for, in a message."""
+    return WHAT.get(job) or lines.name(job, line)
 
 
 def computer_rows(job, line=LINE):
@@ -91,7 +99,7 @@ def teacher_data(job=None, line=LINE, download=None):
             try:
                 got = download(repo_id=repo_id(line), filename=FILES[j][0], token=os.environ.get('HF_TOKEN') or None)
             except Exception as e:
-                print('The teacher\'s data for %s isn\'t on Hugging Face (%s).' % (lines.name(j, line), str(e)[:120]), flush=True)
+                print('The teacher\'s data for %s isn\'t on Hugging Face (%s).' % (called(j, line), str(e)[:120]), flush=True)
                 continue
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copy(got, dst)

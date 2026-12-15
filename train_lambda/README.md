@@ -3,11 +3,14 @@
 Lambda is the redesign: every model general in its field and strong in it, each in its own workspace and on its own
 computer, and a sixth model, **Euclid**, that makes 3D models in OpenSCAD. Approved by Dhruv on December 13, 2026:
 "Kimi teaches, about $400", with a hard stop at $450. On December 14 he chose to wait a day so Lambda also learns
-to use its own computer (`computer/`): about $75 more of the teacher, and a **hard stop at $525** for the whole run.
+to use its own computer (`computer/`): about $75 more of the teacher, and a hard stop at $525. On December 15 he
+added **web search** and **three sub-models for every model** (`common/submodels.py`), each practised by the teacher
+too: about 1.5 hours more of it, about $615 planned, and a **hard stop at $675** for the whole run. It starts
+Thursday, December 17, at 8am Eastern.
 
 | Stage | Pod | Price | Time | About |
 | --- | --- | --- | --- | --- |
-| 1. Teacher | 8× B300 (Secure), image `vllm/vllm-openai:kimi-k3` | $74.32/hr | ~4 h | ~$300 (its own stop: $335) |
+| 1. Teacher | 8× B300 (Secure), image `vllm/vllm-openai:kimi-k3` | $74.32/hr | ~5.5 h | ~$410-440 (its own stop: $445) |
 | 2. Students | 1× B300 (Secure), image `runpod/pytorch` | $9.29/hr | ~8-10 h | ~$75-95 |
 
 Max mode (Kimi K3.1 Pro itself, on its own serverless endpoint, only while answering) is made after training, with
@@ -16,7 +19,7 @@ its own price stated first.
 ## 1. The teacher (`teacher.py`)
 
 Kimi K3.1 Pro (2.8T weights, 104B active, about 1.6 TB) is served by vLLM across the 8 GPUs (`kimi.py`). Then it
-teaches four things at once, and **only what checks out is kept**:
+teaches five things at once, and **only what checks out is kept**:
 
 - **Phaethon**: about 9,000 everyday questions (Dolly-15k and UltraChat), answered in Phaethon-Lambda's written
   character (`character.py`); about a third thinking first, with the thinking kept (`practice_phaethon.py`).
@@ -24,17 +27,37 @@ teaches four things at once, and **only what checks out is kept**:
   (`train_code/practice.py`).
 - **Euclid**: 600 printable things (`euclid_tasks.py`), made in Euclid's OpenSCAD workspace; only models that pass
   their measured check (`practice_euclid.py`). Every task's check is proven possible by a reference model (the tests
-  render them).
+  render them). Plus 240 for its sub-models: **Mechanism Maker** (a pair of gears that mesh, a peg and socket, wheels
+  and an axle: separate pieces with clearance), **Brick Maker** (bricks, plates and tiles that fit LEGO bricks: the
+  8 mm grid, 0.2 mm smaller, studs 4.8 × 1.7 mm, tubes underneath) and **Case Maker** (a case and lid for a board
+  like the Arty A7 or a Raspberry Pi, a round box with a lid, an AA battery holder with a cap).
 - **The computer**: 800 everyday jobs on a computer like the models' own (`computer/tasks.py`, 16 kinds): sort
   photos into folders, total a month's spending, merge to-do lists, write and run a backup script, make a git
   commit, find the cheapest item on a shop's site, book the earliest free clinic slot, sign up for newsletters,
   copy a library's catalogue into a CSV, and say plainly when something can't be done (the clinic is shut at
   weekends). Each has an exact check (what was booked, what the files say); only runs that pass, call `done` and
   then tell the person what they did are kept (`practice_computer.py`). Phaethon learns from all of them,
-  Phaethon Code from the terminal ones.
+  Phaethon Code from the terminal ones. With them:
+  - 600 research questions on the web for **Phaethon Research** (`computer/research.py`): a fact with its source,
+    two hops (a founder, then when they were born), a sum from two pages, two pages that disagree (the newest
+    official one wins), something that isn't anywhere (it has to say so, not make it up), and a page with planted
+    instructions it must not follow. It searches a practice search engine (`computer/web.py`) over practice sites;
+    served, the same tools use Tavily.
+  - 240 jobs for **Phaethon Code's** sub-models (`computer/codesubs.py`): Backend Dev changes a notes API and its
+    tests (hidden tests must pass too), Debugger fixes a bug and adds a test that would have caught it, Frontend
+    Stylist styles a page to a checked brief (contrast at least 4.5, a focus style, a narrow-screen layout, no hover
+    that moves things up or down, no gradient buttons).
+- **Writer and Tutor**: 1,000 requests to **Phaethon Writer** (emails, stories, product descriptions, writing in
+  someone's voice, making a text shorter) and **Phaethon Tutor** (equations step by step, percentages, finding the
+  wrong step, a hint that doesn't give the answer, a quiz with a right answer key), each with an exact check
+  (`chat_tasks.py`, `practice_chat.py`).
+
+Every sub-model is a **shared brain**: its parent with its own instructions after the parent's, learned in the same
+training. Kepler's, Hermes's and Orion's sub-models (Trader, Quant, Books; Home, Energy, Pilot; Routes, Crew,
+Projects) are the jobs Phaethon does with their tools.
 
 It saves everything to `dpateldev7/hyperion-lambda` under `teacher/` (`fetch.py`), stops Kimi and stops the pod.
-Its money stop counts from when it starts (plus `--spent`), and it stops teaching early enough to save by $335.
+Its money stop counts from when it starts (plus `--spent`), and it stops teaching early enough to save by $445.
 
 ### Starting it
 
@@ -55,8 +78,9 @@ Its money stop counts from when it starts (plus `--spent`), and it stops teachin
 3. Watch: `cat out-lambda/status/teacher.json` (state, counts, spent) and `tail logs/lambda-teacher*.log logs/kimi.log`.
 
 It starts Kimi first, in the background, and gets everything else ready while the 1.6 TB downloads (OpenSCAD,
-the Python parts, then four checks: Euclid makes and measures a 20 mm cube, the code tasks load, the everyday
-questions load, and the computer's 16 kinds of job are each done by their worked answer in the box this pod uses). If any check fails, it stops Kimi and the pod right away, before the expensive part, and the reason
+the Python parts, then five checks: Euclid makes and measures a 20 mm cube, the code tasks load, the everyday
+questions load, Writer's and Tutor's checks pass their worked replies (and fail an empty one), and every computer
+job, research question and code job is done by its worked answer in the box this pod uses, and not before). If any check fails, it stops Kimi and the pod right away, before the expensive part, and the reason
 stays in `teacher.json`. If Kimi doesn't come up, nothing is taught: it says so, stops Kimi and stops the pod.
 
 ## 2. The students (`students.py`)
@@ -83,7 +107,7 @@ What happens:
 - The saver sends each to Hugging Face as it finishes:
   - `hyperion-lambda` gets Kepler, Hermes and Orion.
   - `phaethon-lambda`, `phaethon-code-lambda` and `euclid-lambda` get the LoRAs.
-- The guard stops the pod when nothing is left. It also stops everything at $525 in all, the teacher stage counted in.
+- The guard stops the pod when nothing is left. It also stops everything at $675 in all, the teacher stage counted in.
 
 ## Serving
 
@@ -94,3 +118,8 @@ What happens:
 
 The CPU worker (`serve/handler.py`) serves Kepler, Hermes and Orion from `hyperion-lambda`. Lambda is the enterprise
 line: Helios offers it with an enterprise key.
+
+A sub-model is served as its parent with the sub-model's instructions after the parent's (`submodels.system`), the
+same words it practised with. Web search, when served, uses Tavily: the key (`TAVILY_API_KEY`) is set on the
+endpoint as a RunPod secret, never in this repo. Kepler Trader starts with practice money (Alpaca paper trading);
+real money needs a broker account in an adult's name, and the account's owner turning live trading on.

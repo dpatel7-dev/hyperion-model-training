@@ -104,7 +104,7 @@ class TeacherRun(unittest.TestCase):
             def __init__(self, cmd, **k):
                 said = ' '.join(cmd)
                 job = ('phaethon' if 'practice_phaethon' in said else 'euclid' if 'practice_euclid' in said
-                       else 'computer' if 'practice_computer' in said else 'code')
+                       else 'computer' if 'practice_computer' in said else 'chat' if 'practice_chat' in said else 'code')
                 p = fetch.local(job)
                 os.makedirs(os.path.dirname(p), exist_ok=True)
                 with open(p, 'a') as f:
@@ -122,8 +122,8 @@ class TeacherRun(unittest.TestCase):
                 mock.patch.object(teacher, 'stop_pod', lambda: stopped.append(1) or 'stopped the pod'), mock.patch.object(teacher.time, 'sleep'):
             self.assertEqual(teacher.main(['--spent', '2']), 0)
             st = json.load(open(os.path.join(top, 'out-lambda', 'status', 'teacher.json')))
-        self.assertEqual(sorted(procs), ['code', 'computer', 'euclid', 'phaethon'])
-        self.assertEqual(sent[0]['counts'], {'phaethon': 2, 'code': 2, 'euclid': 2, 'computer': 2})
+        self.assertEqual(sorted(procs), ['chat', 'code', 'computer', 'euclid', 'phaethon'])
+        self.assertEqual(sent[0]['counts'], {'phaethon': 2, 'code': 2, 'euclid': 2, 'computer': 2, 'chat': 2})
         self.assertEqual(stopped, [1])
         self.assertEqual(st['state'], 'done')
         self.assertGreaterEqual(st['spent'], 2)
@@ -174,13 +174,13 @@ class Practices(unittest.TestCase):
         results = {'lambda-0000-cube': [{'done': True, 'passed': False, 'messages': []},
                                         {'done': True, 'passed': True, 'messages': [{'role': 'system', 'content': 's'}, {'role': 'user', 'content': 'task + check'}]}],
                    'lambda-0001-box': [{'done': False, 'passed': None, 'messages': []}] * 2}
-        def run(task, chat, ws=None, steps=0, expect=None):
+        def run(task, chat, ws=None, steps=0, expect=None, system=None):
             tid = [k for k in results if results[k]][0]
             return results[tid].pop(0)
         fake = (types.SimpleNamespace(run=run), types.SimpleNamespace(SPECS=[{'type': 'function'}]), lambda folder, task: None)
         out = tempfile.mkdtemp()
         with mock.patch.object(E, 'euclid', lambda: fake), mock.patch.object(E, 'Status', mock.MagicMock()):
-            self.assertEqual(E.main(['--out', out, '--count', '2', '--threads', '1']), 0)
+            self.assertEqual(E.main(['--out', out, '--count', '2', '--subs', '0', '--threads', '1']), 0)
         rows = [json.loads(ln) for ln in open(os.path.join(out, 'practice.jsonl'))]
         self.assertEqual([(r['id'], r['tries']) for r in rows], [('lambda-0000-cube', 2)])
         self.assertEqual(rows[0]['messages'][1]['content'], E.euclid_tasks.make(1)[0]['task'])     # (the person's words, not the check)
@@ -224,7 +224,7 @@ class Fetching(unittest.TestCase):
             open(p, 'w').write('{}\n')
             return p
         got = self.fetch.teacher_data(download=download)
-        self.assertEqual(got, ['phaethon', 'code', 'computer'])
+        self.assertEqual(got, ['phaethon', 'code', 'computer', 'chat'])
         self.assertTrue(os.path.exists(os.path.join(self.fetch.HERE, 'out-lambda', 'phaethon', 'data', 'general.jsonl')))
         self.assertTrue(os.path.exists(os.path.join(self.fetch.HERE, 'out-lambda', 'code', 'practice.jsonl')))
         self.assertTrue(os.path.exists(os.path.join(self.fetch.HERE, 'out-lambda', 'computer', 'practice.jsonl')))

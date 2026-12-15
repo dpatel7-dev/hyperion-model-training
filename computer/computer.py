@@ -10,7 +10,7 @@ can't change it), so Helios can show the terminal, the files and the browser as 
 Its hands:
     run, list_files, read_file, search, write_file, edit_file    Phaethon Code's tools, in its home folder; commands
                                                                     run in Phaethon Code's box (sandbox.py)
-    open_page, click, fill_form, back                               the browser (browser.py)
+    search_web, open_page, click, fill_form, back                   searching the web (web.py) and the browser (browser.py)
     kepler_*, orion_*, hermes_* ...                                 Hyperion's other models, through Phaethon's tools
     done                                                            it says it's finished, and what it did
 """
@@ -19,6 +19,7 @@ import os
 import time
 
 from common.paths import repo
+from computer import web
 from computer.browser import Browser
 
 S = {'type': 'string'}
@@ -31,7 +32,10 @@ def _fn(name, about, props, required=()):
         'type': 'object', 'properties': props, 'required': list(required)}}}
 
 
+SEARCH = _fn('search_web', 'Search the web. You get the top results, each with its title, its address and a few '
+             'words from it; open one with open_page to read it.', {'query': S}, ['query'])
 BROWSER = [
+    SEARCH,
     _fn('open_page', 'Open a web address in the browser. You get the page as text: its words, every link numbered, '
         'and its forms with their fields.', {'url': S}, ['url']),
     _fn('click', 'Click a link on the open page, by its number.', {'link': I}, ['link']),
@@ -42,11 +46,12 @@ BROWSER = [
                                 'button': dict(S, description='which button to press, if there are several')}, ['fields']),
     _fn('back', 'Go back to the page before.', {}),
 ]
+WEB = BROWSER[:2]               # (searching and reading only: for a model without a computer)
 DONE = _fn('done', 'Say you\'ve finished the task (or that it can\'t be done, and why). Then tell the person what you '
            'did in a sentence or two.', {'summary': dict(S, description='what you did, or why it can\'t be done')}, ['summary'])
 
 KINDS = {'run': 'terminal', 'run_tests': 'terminal', 'list_files': 'files', 'read_file': 'files', 'search': 'files',
-         'write_file': 'files', 'edit_file': 'files', 'open_page': 'browser', 'click': 'browser', 'fill_form': 'browser',
+         'write_file': 'files', 'edit_file': 'files', 'search_web': 'browser', 'open_page': 'browser', 'click': 'browser', 'fill_form': 'browser',
          'back': 'browser', 'done': 'done'}
 
 
@@ -69,7 +74,7 @@ def _short(v, most=MOST_ANSWER):
 
 class Computer:
     def __init__(self, folder, model='phaethon', sandbox=None, sites=None, internet=False, use_family=True, box='auto',
-                 allow_plain=False):
+                 allow_plain=False, search=None):
         """folder: where this computer lives (its home folder is folder/home). box: the sandbox (auto: the safest that
         works here). A computer never runs commands with no box unless allow_plain (tests, and a teacher's own pod)."""
         Sandbox, Workbench = _code()
@@ -84,20 +89,33 @@ class Computer:
         self.sandbox.give(self.home)
         self.bench = Workbench(self.home, self.sandbox, home=self.home, use_family=use_family)
         self.browser = Browser(sites, internet)
+        self.search = search                                 # (a search engine: web.Practice or web.Tavily, or None)
         self.steps = []
         self.finished = None
+        self.answer = None                                   # (its last words to the person, once it's done: agent.run)
         self.started = time.time()
 
     # ── what it can do ─────────────────────────────────────────────────────────────────────────────────────
-    def specs(self):
-        return self.bench.specs() + BROWSER + [DONE]
+    def specs(self, mode='computer'):
+        """Its tools: all of them, or (mode 'web') only searching and reading."""
+        return list(WEB) if mode == 'web' else self.bench.specs() + BROWSER + [DONE]
 
     def use(self, name, args):
         """Do one step. The answer is text: errors are answers too (the model reads them and tries again)."""
         t0 = time.time()
         args = args if isinstance(args, dict) else {'_unreadable': str(args)[:200]}
+        results = None
         try:
-            if name == 'open_page':
+            if name == 'search_web':
+                if not self.search:
+                    raise ValueError('searching isn\'t set up on this computer')
+                q = str(args.get('query', '')).strip()
+                if not q:
+                    raise ValueError('query: what to search for')
+                found = self.search.search(q, 5)
+                out = web.show(q, found)
+                results = [r.dump() for r in found]
+            elif name == 'open_page':
                 out = self.browser.open(args.get('url', ''))
             elif name == 'click':
                 out = self.browser.click(args.get('link', 0))
@@ -117,7 +135,9 @@ class Computer:
         kind = KINDS.get(name, 'models')
         step = {'n': len(self.steps) + 1, 'tool': name, 'kind': kind, 'args': _short(args), 'answer': _short(out),
                 'seconds': round(time.time() - t0, 2), 'at': round(t0 - self.started, 1)}
-        if kind == 'browser':
+        if name == 'search_web':
+            step['results'] = results or []
+        elif kind == 'browser':
             step['page'] = self.browser.state()
         self.steps.append(step)
         return out

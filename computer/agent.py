@@ -28,12 +28,14 @@ def _args(c):
     return a if isinstance(a, dict) else {'_unreadable': str(a)[:200]}
 
 
-def run(task, chat, computer, steps=30, system=SYSTEM, on_step=None):
-    """Returns {'done': summary or None, 'answer': its last words, 'messages', 'steps': how many replies}."""
+def run(task, chat, computer, steps=30, system=SYSTEM, on_step=None, specs=None):
+    """Returns {'done': summary or None, 'answer': its last words, 'messages', 'steps': how many replies}.
+    specs: the tools it has (default: all of the computer's)."""
     messages = [{'role': 'system', 'content': system}, {'role': 'user', 'content': task}]
+    specs = specs if specs is not None else computer.specs()
     answer, n = None, 0
     for n in range(1, steps + 1):
-        msg = dict(chat(messages, computer.specs()))
+        msg = dict(chat(messages, specs))
         calls = msg.get('tool_calls') or []
         keep = {k: v for k, v in msg.items() if k in ('role', 'content', 'tool_calls', 'reasoning', 'reasoning_content')}
         keep['role'] = 'assistant'
@@ -47,4 +49,5 @@ def run(task, chat, computer, steps=30, system=SYSTEM, on_step=None):
             messages.append({'role': 'tool', 'tool_call_id': c.get('id', ''), 'name': name, 'content': out})
         if on_step:
             on_step(computer)
+    computer.answer = answer
     return {'done': computer.finished, 'answer': answer, 'messages': messages, 'steps': n}

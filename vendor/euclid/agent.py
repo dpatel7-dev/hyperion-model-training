@@ -22,8 +22,9 @@ How you work:
 Never pull in files from outside the workspace. Use $fn = 64 or less for curves unless asked for more."""
 
 
-def run(task, chat, ws=None, root=None, steps=30, think=False, expect=None, on_step=None):
-    """Make what `task` asks for. chat: a model (euclid.model). Returns
+def run(task, chat, ws=None, root=None, steps=30, think=False, expect=None, on_step=None, system=None):
+    """Make what `task` asks for. chat: a model (euclid.model). system: its instructions, if not Euclid's own (a
+    sub-model's: Euclid's, then the sub-model's, like Brick Maker's). Returns
     {done, summary, file, passed, steps, folder, messages}: passed is the last check's verdict (None if it never
     checked); messages is the whole conversation, the way the model saw it (what a run that checked out is learned
     from: Euclid-Lambda learns from its teacher's)."""
@@ -32,7 +33,7 @@ def run(task, chat, ws=None, root=None, steps=30, think=False, expect=None, on_s
         ws.on_step = on_step
     ws.step('ask', text=task)
     request = task + ('\n\nIt has to pass this check: %s' % expect if expect else '')
-    messages = [{'role': 'system', 'content': SYSTEM}, {'role': 'user', 'content': request}]
+    messages = [{'role': 'system', 'content': system or SYSTEM}, {'role': 'user', 'content': request}]
     summary = finished = None
     quiet = 0
     for _ in range(steps):

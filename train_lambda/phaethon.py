@@ -1,7 +1,8 @@
 """Phaethon-Lambda learns, on the students' pod (the studio starts this):
 
     practice data      its tools, really run (train_phaethon/make_data.py): plans, sums, nights, crews, cars...
-    from the teacher   its teacher's everyday answers, in its character (made on the teacher's pod)
+    from the teacher   its teacher's everyday answers, in its character, its sub-models' practice (Writer, Tutor and
+                       Research, each with its own instructions) and its computer jobs (made on the teacher's pod)
     waiting for the GPU
     learning           a LoRA on Qwen3.8-27B from both (train_code/learn.py --job phaethon), the same base as
                        Phaethon Code and Euclid, so one endpoint serves all three
@@ -70,10 +71,11 @@ def convert(row):
 
 
 def build(out):
-    """practice.jsonl: the tool practice and the teacher's answers together. Returns how many of each."""
+    """practice.jsonl: the tool practice, the teacher's answers and its sub-models' practice together. Returns how many
+    of each."""
     counts = {}
     with open(os.path.join(out, 'practice.jsonl'), 'w', encoding='utf-8') as f:
-        for name in ('tools.jsonl', 'general.jsonl'):
+        for name in ('tools.jsonl', 'general.jsonl', 'chat.jsonl'):
             p = os.path.join(out, 'data', name)
             n = 0
             for ln in open(p, encoding='utf-8') if os.path.exists(p) else []:
@@ -115,11 +117,14 @@ def main():
     status.stage('from the teacher')
     if not os.path.exists(fetch.local('phaethon')):
         fetch.teacher_data('phaethon')
+    if not os.path.exists(fetch.local('chat')):
+        fetch.teacher_data('chat')                           # (Writer's and Tutor's: learned too when they're there)
     if not os.path.exists(fetch.local('phaethon')):
         status.failed('the teacher\'s answers aren\'t here (train_lambda/fetch.py): nothing to learn from')
         return 1
     counts = build(out)
-    status.update(note='%d tool conversations and %d of the teacher\'s answers' % (counts.get('tools', 0), counts.get('general', 0)), force=True)
+    status.update(note='%d tool conversations, %d of the teacher\'s answers, %d Writer and Tutor replies and %d computer jobs' % (
+        counts.get('tools', 0), counts.get('general', 0), counts.get('chat', 0), counts.get('computer', 0)), force=True)
     status.stage_done()
     status.stage('waiting for the GPU')
     with turn('27b', status):

@@ -1,17 +1,20 @@
-"""Lambda's teacher stage, on the teacher pod (8 B300s, $74.32 an hour): Kimi K3.1 Pro comes up, then teaches four
+"""Lambda's teacher stage, on the teacher pod (8 B300s, $74.32 an hour): Kimi K3.1 Pro comes up, then teaches five
 things at once, and only what checks out is kept:
 
     Phaethon        everyday answers in Phaethon-Lambda's character (train_lambda/practice_phaethon.py)
     Phaethon Code   MBPP's 974 tasks, worked in Phaethon Code's own tools; fixes whose tests pass (train_code/practice.py)
-    Euclid          600 printable things, made in Euclid's OpenSCAD workspace; models that measure right
-                    (train_lambda/practice_euclid.py)
-    The computer    800 everyday jobs on a computer like the models' own (files, a terminal, websites); runs whose
-                    check passes (train_lambda/practice_computer.py)
+    Euclid          600 printable things, made in Euclid's OpenSCAD workspace, and 240 for its sub-models (Mechanism
+                    Maker, Brick Maker, Case Maker); models that measure right (train_lambda/practice_euclid.py)
+    The computer    800 everyday jobs on a computer like the models' own (files, a terminal, websites), 600 research
+                    questions on the web (Phaethon Research) and 240 jobs for Phaethon Code's sub-models (Backend Dev,
+                    Debugger, Frontend Stylist); runs whose check passes (train_lambda/practice_computer.py)
+    Writer, Tutor   1,000 requests to Phaethon Writer and Phaethon Tutor; replies whose check passes
+                    (train_lambda/practice_chat.py)
 
 Then it saves them all to Hugging Face (dpateldev7/hyperion-lambda, teacher/), stops Kimi, and stops the pod.
 
 The money stop: it counts the pod's time from when this starts (plus --spent, what the pod cost before), and stops
-teaching early enough to save and stop by the teacher's limit (lines.py: lambda teacher most, $335). Nothing
+teaching early enough to save and stop by the teacher's limit (lines.py: lambda teacher most, $445). Nothing
 taught is lost: each answer, fix and model is written down as soon as it's kept.
 
     HYPERION_LINE=lambda nohup python3 train_lambda/teacher.py --spent 4 > logs/lambda-teacher.log 2>&1 &
@@ -71,8 +74,10 @@ def prepare():
 
 
 def ready_checks():
-    """Everything the three need, tried while Kimi downloads (so a problem costs minutes, not hours): Euclid renders and
-    checks a cube in OpenSCAD, Phaethon Code's tasks are made and its box runs a test, and Phaethon's questions load.
+    """Everything the five need, tried while Kimi downloads (so a problem costs minutes, not hours): Euclid renders and
+    checks a cube in OpenSCAD, Phaethon Code's tasks are made and its box runs a test, Phaethon's questions load, Writer
+    and Tutor's checks pass their worked replies (and fail an empty one), and every computer job, research question
+    and code job passes after its worked answer and not before.
     Returns a list of problems (empty: all good)."""
     problems = []
     env = dict(os.environ, HYPERION_LINE='lambda')
@@ -94,6 +99,11 @@ def ready_checks():
                        cwd=HERE, env=env, capture_output=True, text=True)
     if r.returncode != 0 or not r.stdout.strip().isdigit() or int(r.stdout.strip()) < 25:
         problems.append('Phaethon\'s questions: %s' % (r.stdout + r.stderr)[-300:])
+    r = subprocess.run([sys.executable, '-c', 'from train_lambda import chat_tasks as c; '
+                        'print(len([t for t in c.make(40, 40) if not t["check"](t["ref"])[0] or t["check"]("")[0]]))'],
+                       cwd=HERE, env=env, capture_output=True, text=True)
+    if r.returncode != 0 or r.stdout.strip() != '0':
+        problems.append('Writer and Tutor\'s checks: %s' % (r.stdout + r.stderr)[-300:])
     r = subprocess.run([sys.executable, '-c', 'import json; from computer.tasks import selftest; print(json.dumps(selftest()))'],
                        cwd=HERE, env=env, capture_output=True, text=True)
     try:
@@ -161,7 +171,7 @@ def main(argv=None):
         if not a.keep_pod:
             say(note='%s. Then: %s' % (st['note'], stop_pod()))     # (keep why it stopped)
         return 1
-    say('kimi', 'all four are ready to be taught; waiting for Kimi K3.1 Pro to come up')
+    say('kimi', 'all five are ready to be taught; waiting for Kimi K3.1 Pro to come up')
     left = max(600, int(until - time.time()))
     if not kimi.start(wait=min(left, 5400)):
         say('failed', 'Kimi K3.1 Pro didn\'t come up: nothing was taught (see logs/kimi.log)')
@@ -170,7 +180,7 @@ def main(argv=None):
             say(note='%s. Then: %s' % (st['note'], stop_pod()))     # (keep why it stopped)
         return 1
     st['how'] = kimi.probe()
-    say('teaching', 'Kimi is up: teaching Phaethon, Phaethon Code, Euclid and the computer jobs at once, until %s' % time.strftime('%H:%M', time.localtime(until)))
+    say('teaching', 'Kimi is up: teaching Phaethon, Phaethon Code, Euclid, the computer jobs and Writer and Tutor at once, until %s' % time.strftime('%H:%M', time.localtime(until)))
     env = dict(os.environ, HYPERION_LINE='lambda', PHAETHON_BRAIN_URL=kimi.URL)
     logs = os.path.join(HERE, 'logs')
     os.makedirs(logs, exist_ok=True)
@@ -179,6 +189,7 @@ def main(argv=None):
         'code': [sys.executable, '-u', 'train_code/practice.py', '--brain', kimi.URL, '--threads', '32', '--until', str(until)],
         'euclid': [sys.executable, '-u', 'train_lambda/practice_euclid.py', '--until', str(until)],
         'computer': [sys.executable, '-u', 'train_lambda/practice_computer.py', '--until', str(until)],
+        'chat': [sys.executable, '-u', 'train_lambda/practice_chat.py', '--until', str(until)],
     }
     procs = {}
     for job, cmd in jobs.items():
