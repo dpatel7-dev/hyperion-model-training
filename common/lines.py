@@ -18,9 +18,9 @@
                 waits for the owner's approval (train_aegis/improve.py).
     Lambda      the redesign (December 2026): every model general in its field, and strong in it, each in its own
                 workspace and on its own computer, and a sixth model, Euclid, that makes 3D models in OpenSCAD. Kimi
-                K3.1 Pro (2.8T, near Opus) teaches first, on 8 B300s for about 4 hours; then the six learn on one
-                B300. Max mode is Kimi
-                K3.1 Pro itself, on its own endpoint, only while it answers. train_lambda/README.md.
+                K3.1 Pro (2.8T, near Opus) teaches first, on 8 B300s for about 5.5 hours; then the six learn on one
+                B300. Each model has three sub-models (common/submodels.py), and Phaethon can search the web. Max
+                mode is Kimi K3.1 Pro itself, on its own endpoint, only while it answers. train_lambda/README.md.
     Ano         after Lambda, named for the new year: what Lambda learned, for everyone (planned).
 
 The line a run belongs to comes from HYPERION_LINE (primal if it isn't set): the studio sets it
@@ -197,6 +197,9 @@ LINES['aether-lts'].pop('builds_off')
 #      right; the job's check passes). Then the pod stops: it costs $74.32 an hour.
 #      (December 14: Dhruv chose to wait a day so Lambda learns to use its own computer, about $75 more of the
 #      teacher, and the whole run's stop went from $450 to $525.)
+#      (December 15: Dhruv added web search (Phaethon Research practises with a practice search engine; served with
+#      Tavily) and three sub-models for each model (common/submodels.py), each practised by the teacher too: about
+#      1.5 hours more of it, and the whole run's stop went from $525 to $675, about $615 planned.)
 #   2. the students (train_lambda/students.py, the studio on one B300): Kepler, Hermes and Orion start from the
 #      biggest models trained so far (the same sizes) and learn on; Phaethon, Phaethon Code and Euclid are LoRAs on
 #      Qwen3.8-27B, learned from the teacher, all three served from one base. Phaethon has to pass the check against
@@ -208,10 +211,10 @@ LINES['lambda'] = {
     'name': 'Lambda', 'out': 'out-lambda', 'when': 'December 2026', 'status': 'training', 'icon': 'lambda',
     'builds_off': 'aegis', 'enterprise': True,
     'families': FAMILY + ['euclid'],
-    'gpu': 'Kimi K3.1 Pro teaches on 8 B300s (about 4 hours), then one B300 (288 GB)',
-    'price': 9.29, 'hours': '4 + 8-10', 'aim': [375, 495], 'most': 525,
+    'gpu': 'Kimi K3.1 Pro teaches on 8 B300s (about 5.5 hours), then one B300 (288 GB)',
+    'price': 9.29, 'hours': '5.5 + 8-10', 'aim': [500, 615], 'most': 675,
     'teacher': {'model': 'moonshotai/Kimi-K3.1-Pro', 'name': 'kimi', 'gpus': 8, 'gpu': 'NVIDIA B300 SXM6 AC', 'cloud': 'SECURE',
-                'price': 74.32, 'hours': 4.0, 'most': 335, 'image': 'vllm/vllm-openai:kimi-k3', 'disk': 2000, 'ctx': 65536,
+                'price': 74.32, 'hours': 5.5, 'most': 445, 'image': 'vllm/vllm-openai:kimi-k3', 'disk': 2000, 'ctx': 65536,
                 'args': K31_ARGS, 'threads': 96},
     'max': {'model': 'moonshotai/Kimi-K3.1-Pro', 'preset': 'kimi-k3.1-pro', 'gpus': 8, 'gpu': 'B300'},
     'hf': {'files': 'hyperion-lambda', 'phaethon': 'phaethon-lambda', 'code': 'phaethon-code-lambda', 'euclid': 'euclid-lambda'},
@@ -226,7 +229,11 @@ LINES['lambda'] = {
                    'euclid': 'openscad'},
     # and each has its own computer (computer/): a private Linux home folder, a terminal, files and a browser. The
     # teacher does everyday jobs on one; Phaethon learns from all of them, Phaethon Code from the terminal ones.
-    'computer': {'tasks': 800, 'attempts': 2, 'steps': 30},
+    'computer': {'tasks': 800, 'research': 600, 'code': 240, 'attempts': 2, 'steps': 30},
+    # Phaethon Writer's and Phaethon Tutor's practice (train_lambda/practice_chat.py): requests with exact checks
+    'chat': {'writer': 500, 'tutor': 500, 'attempts': 2},
+    # the sub-models (common/submodels.py): three for each model, each learned in the same training as its parent
+    'submodels': True,
     'kepler': {'config': 'aegis', 'steps': 30000, 'batch': 256, 'lr': 1e-4, 'warmup': 1000, 'every': 3000, 'fast': True,
                'trader': {'hidden': 256, 'generations': 1200, 'pool': 1600, 'markets': 96, 'pairs': 64},
                'quant': {'assets': 48, 'window': 128, 'dim': 384, 'layers': 8, 'heads': 8, 'steps': 12000, 'batch': 128,
@@ -241,10 +248,10 @@ LINES['lambda'] = {
                  'data': {'money': 3000, 'tables': 3000, 'company': 4000, 'deliveries': 1000, 'home': 800, 'nights': 1200,
                           'missing': 800, 'think': 0.35, 'crews': 1500, 'charging': 600, 'buildings': 600, 'portfolios': 500},
                  'distill': 9000, 'rank': 64, 'alpha': 128, 'lr': 1e-4, 'epochs': 1, 'most': 8192, 'accum': 16,
-                 'questions': 1200, 'held': 300, 'hf_copy': False, 'computer': ['web', 'files', 'terminal']},
+                 'questions': 1200, 'held': 300, 'hf_copy': False, 'computer': ['web', 'files', 'terminal', 'research']},
     'code': {'brain': 'Qwen/Qwen3.8-27B', 'learn': True, 'teacher': 'kimi', 'tasks': 'mbpp', 'attempts': 2, 'rank': 32, 'alpha': 64,
-             'lr': 1e-4, 'epochs': 2, 'most': 16384, 'accum': 16, 'computer': ['terminal']},
-    'euclid': {'brain': 'Qwen/Qwen3.8-27B', 'teacher': 'kimi', 'tasks': 600, 'attempts': 2, 'steps': 24, 'rank': 32, 'alpha': 64,
+             'lr': 1e-4, 'epochs': 2, 'most': 16384, 'accum': 16, 'computer': ['terminal', 'code']},
+    'euclid': {'brain': 'Qwen/Qwen3.8-27B', 'teacher': 'kimi', 'tasks': 600, 'subs': 240, 'attempts': 2, 'steps': 24, 'rank': 32, 'alpha': 64,
                'lr': 1e-4, 'epochs': 2, 'most': 16384, 'accum': 16},
 }
 
@@ -419,9 +426,16 @@ def catalogue(hidden=False):
             extra.pop('builds_off')                   # (a public line never names a hidden one)
         out_['lines'].append(dict({'id': lid, 'name': L['name'], 'when': L['when'], 'status': L.get('status', 'later'), 'gpu': L['gpu'],
                                    'hf': L['hf']}, **extra))
+        subs = {}
+        if L.get('submodels'):
+            from common import submodels             # (its three sub-models a model: names and what they're for, nothing to link)
+            subs = submodels.catalogue()
         for job in families(lid):
-            out_['models'].append(dict({'id': model_id(job, lid), 'name': name(job, lid), 'family': job, 'line': lid,
-                                        'size': SIZES[lid][job], 'new': NEW[lid][job]}, **ABOUT[job]))
+            m = dict({'id': model_id(job, lid), 'name': name(job, lid), 'family': job, 'line': lid,
+                      'size': SIZES[lid][job], 'new': NEW[lid][job]}, **ABOUT[job])
+            if subs.get(job):
+                m['submodels'] = subs[job]
+            out_['models'].append(m)
     return out_
 
 

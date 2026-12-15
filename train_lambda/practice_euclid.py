@@ -1,7 +1,9 @@
 """Euclid's practice, worked by its teacher (Kimi K3.1 Pro) in Euclid's own OpenSCAD workspace, many tasks at once.
 A run whose model passes its check (measured: size, pieces, watertight, flat on the bed) is kept, whole: every
 OpenSCAD file it wrote, every render and check it asked for, and why. That's what Euclid-Lambda learns from. The
-check is in the teacher's request; in what Euclid learns from, the request is the person's words alone.
+check is in the teacher's request; in what Euclid learns from, the request is the person's words alone. Its three
+sub-models' tasks (gears, pegs and wheels; pieces that fit LEGO bricks; cases with lids) are worked with Euclid's
+instructions followed by the sub-model's own (common/submodels.py), and learned with them.
 
     python3 train_lambda/practice_euclid.py        # with the teacher up (train_lambda/kimi.py): out-lambda/euclid/practice.jsonl
 """
@@ -19,6 +21,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, 'vendor'))
 from common import lines  # noqa: E402
+from common import submodels  # noqa: E402
 from common.status import EUCLID_STAGES, Status  # noqa: E402
 from train_lambda import euclid_tasks, kimi  # noqa: E402
 
@@ -65,11 +68,26 @@ def plain(messages, task, specs):
     return {'messages': out, 'tools': specs}
 
 
+def all_tasks(count, subs):
+    """Everyday printable things and its sub-models' tasks, interleaved so a short run gets some of each."""
+    sets = [euclid_tasks.make(count), euclid_tasks.make_subs(subs)]
+    out = []
+    for i in range(max(len(s) for s in sets)):
+        out += [s[i] for s in sets if i < len(s)]
+    return out
+
+
+def system_for(t, base):
+    """Euclid's instructions, then its sub-model's (if the task is one of theirs)."""
+    return submodels.system(t['sub'], base) if t.get('sub') else base
+
+
 def main(argv=None):
     E = lines.settings('euclid', 'lambda')
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out', default=lines.out('euclid', 'lambda'))
     ap.add_argument('--count', type=int, default=E['tasks'])
+    ap.add_argument('--subs', type=int, default=E.get('subs', 0), help='tasks for its sub-models')
     ap.add_argument('--attempts', type=int, default=E['attempts'])
     ap.add_argument('--steps', type=int, default=E['steps'])
     ap.add_argument('--threads', type=int, default=24)
@@ -81,10 +99,11 @@ def main(argv=None):
     done = set()
     if os.path.exists(path):
         done = {json.loads(ln).get('id') for ln in open(path) if ln.strip()}
-    todo = [t for t in euclid_tasks.make(a.count) if t['id'] not in done]
+    every = all_tasks(a.count, a.subs)
+    todo = [t for t in every if t['id'] not in done]
     status = Status('euclid', EUCLID_STAGES)
-    status.stage('from the teacher', total=a.count, unit='models')
-    status.update(step=len(done), about='%s · its teacher (Kimi K3.1 Pro) makes %d models in its workspace' % (lines.name('euclid', 'lambda'), a.count),
+    status.stage('from the teacher', total=len(every), unit='models')
+    status.update(step=len(done), about='%s · its teacher (Kimi K3.1 Pro) makes %d models in its workspace' % (lines.name('euclid', 'lambda'), len(every)),
                   force=True)
     lock, kept, tried = threading.Lock(), [len(done)], [0]
     root = tempfile.mkdtemp(prefix='euclid-practice-')
@@ -96,7 +115,8 @@ def main(argv=None):
         for k in range(a.attempts):
             folder = os.path.join(root, '%s-%d' % (t['id'], k))
             try:
-                r = agent.run(t['task'], chat, ws=Workspace(folder, t['task']), steps=a.steps, expect=t['expect'])
+                r = agent.run(t['task'], chat, ws=Workspace(folder, t['task']), steps=a.steps, expect=t['expect'],
+                              system=system_for(t, agent.SYSTEM) if t.get('sub') else None)   # (None: Euclid's own)
             except Exception as e:                           # (one run that broke: the next try)
                 print('  %s: %s' % (t['id'], str(e)[:120]), flush=True)
                 continue
@@ -107,7 +127,7 @@ def main(argv=None):
                 row = plain(r['messages'], t['task'], tools.SPECS)
                 shutil.rmtree(folder, ignore_errors=True)
                 if row:
-                    row.update(id=t['id'], tries=k + 1)
+                    row.update(id=t['id'], sub=t.get('sub'), tries=k + 1)
                     return row
             shutil.rmtree(folder, ignore_errors=True)
         return None

@@ -168,7 +168,8 @@ class Practice(unittest.TestCase):
             return {'content': 'The clinic is closed at weekends, so I couldn\'t book it.'}
         out = tempfile.mkdtemp()
         with mock.patch.dict(os.environ, {'HYPERION_LINE': 'lambda', 'HYPERION_STATUS': tempfile.mkdtemp()}):
-            P.main(['--out', out, '--count', '16', '--attempts', '1', '--threads', '2', '--box', 'plain'], chat=chat)
+            P.main(['--out', out, '--count', '16', '--research', '0', '--code', '0', '--attempts', '1', '--threads', '2', '--box', 'plain'],
+                   chat=chat)
         rows = [json.loads(ln) for ln in open(os.path.join(out, 'practice.jsonl'))]
         self.assertEqual([(r['kind'], r['area']) for r in rows], [('clinic-closed', 'web')])
         m = rows[0]['messages']
