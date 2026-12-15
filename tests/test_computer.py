@@ -285,5 +285,42 @@ class Hosted(unittest.TestCase):
         with mock.patch.dict(os.environ, {'HYPERION_COMPUTERS': ''}), mock.patch('os.path.isdir', lambda p: False if p == '/runpod-volume' else os.path.exists(p)):
             self.assertIsNone(handler._computer_kit())
 
+    def test_it_searches_the_web_only_with_a_search_key(self):
+        from computer import web
+        with mock.patch.dict(os.environ, {'TAVILY_API_KEY': ''}):
+            self.assertNotIn('search_web', self.host.names())
+            self.assertIsNone(self.host.web_kit())
+            with self.assertRaises(ValueError):
+                self.host.web_step({'name': 'search_web', 'args': {'query': 'x'}})
+        with mock.patch.dict(os.environ, {'TAVILY_API_KEY': 'tvly-test'}):
+            self.assertIn('search_web', self.host.names())
+            self.assertEqual([t['function']['name'] for t in self.host.web_kit()['tools']], ['search_web', 'open_page'])
+            engine = web.Practice([('a.test/x', 'Harbor Bridge', 'The Harbor Bridge opened in 1931.')])
+            with mock.patch.object(web, 'from_env', return_value=engine):
+                out = self.step('search_web', {'query': 'harbor bridge'})
+                self.assertIn('a.test/x', out['text'])
+                self.assertEqual(out['step']['results'][0]['url'], 'a.test/x')
+            out = self.host.web_step({'name': 'search_web', 'args': {'query': 'harbor bridge'}}, search=engine)
+            self.assertEqual(out['results'][0]['url'], 'a.test/x')
+
+    def test_a_search_that_fails_says_why_to_the_model(self):
+        class Down:
+            def search(self, q, n):
+                raise ValueError('the search service\'s limit for this month or minute is used up; try again later')
+        out = self.host.web_step({'name': 'search_web', 'args': {'query': 'x'}}, search=Down())
+        self.assertTrue(out['text'].startswith('error: the search service'))
+        with self.assertRaises(ValueError):
+            self.host.web_step({'name': 'run', 'args': {}}, search=Down())
+
+
+class SubModelKit(unittest.TestCase):
+    def test_lambda_lists_its_sub_models_and_older_lines_dont(self):
+        from common import lines
+        self.assertTrue(lines.get('lambda').get('submodels'))
+        self.assertFalse(lines.get('aether').get('submodels'))
+        src = open(os.path.join(HERE, 'serve', 'handler.py')).read()
+        self.assertIn("lines.get(line).get('submodels')", src)
+        self.assertIn("if do == 'web':", src)
+
 if __name__ == '__main__':
     unittest.main()

@@ -21,6 +21,8 @@ Send it a job (POST https://api.runpod.ai/v2/ENDPOINT/runsync, with your RunPod 
     {"input": {"do": "tool", "line": "nyx", "name": "plan_jobs", "args": {"jobs": "jobs.csv", "people": "people.csv"},
                "files": {"jobs.csv": "job,minutes\\n...", "people.csv": "..."}}}     run one of Phaethon's tools, with your files
                                                                                 (Helios does this for Phaethon-Nyx's tool calls)
+    {"input": {"do": "web", "name": "search_web", "args": {"query": "..."}}}    search the web (with TAVILY_API_KEY set), or
+    {"input": {"do": "web", "name": "open_page", "args": {"url": "..."}}}       read a page: for a model without its computer
 
 Everyone gets the same models and the same limits: a person with one car and a company with a fleet. The limits
 (MOST) are sized for a company: 1,000 jobs and 150 people in a plan, 100,000 rows to decide at once (one per car,
@@ -227,6 +229,9 @@ def _do(do, a, line):
     if do == 'computer':                                      # (a model's own computer: computer/host.py)
         from computer import host
         return host.handle(a)
+    if do == 'web':                                           # (searching and reading the web, without a computer)
+        from computer import host
+        return host.web_step(a)
     if do in ('tools', 'tool'):
         return _phaethon_tool(do, a, line)
     if do == 'candidates':
@@ -372,6 +377,10 @@ def _phaethon_tool(do, a, line):
                 from train_aegis.phaethon_data import SYSTEM as AEGIS_SYSTEM
                 out['system'] = AEGIS_SYSTEM
             out['computer'] = _computer_kit()
+            out['web'] = _web_kit()
+            if lines.get(line).get('submodels'):              # (each model's three sub-models: what they're served with)
+                from common import submodels
+                out['submodels'] = {k: dict(v) for k, v in submodels.SUBS.items()}
             return out
         sent = a.get('files') or {}
         if not isinstance(sent, dict) or len(sent) > MOST['files']:
@@ -393,6 +402,15 @@ def _phaethon_tool(do, a, line):
             raise ValueError('args: the tool call\'s arguments, as an object.')
         said = tools.run(name, args)
         return {'name': name, 'text': str(said).replace(t + os.sep, '').replace(t, '.'), 'line': line}
+
+
+def _web_kit():
+    """Searching and reading the web (no computer needed), if this server has a search key, else None."""
+    try:
+        from computer import host
+        return host.web_kit()
+    except (ImportError, SystemExit, OSError):
+        return None
 
 
 def _computer_kit():
